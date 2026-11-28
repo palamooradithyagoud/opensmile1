@@ -1,3 +1,5 @@
+import { useEffect, useRef } from 'react';
+import gsap from 'gsap';
 import { DentalTool } from '../../store/useSimStore';
 
 export type ArcInstrumentId = DentalTool | 'bottle';
@@ -151,12 +153,160 @@ const ARC_CX = 310;
 const ARC_CY = 342;
 const ARC_R = 295;
 const MAX_ANGLE_DEG = 46;
+const SWEEP_OFFSET_RAD = (16 * Math.PI) / 180;
+
+function getArcPoint(thetaRad: number): { leftPct: number; topPx: number; svgX: number } {
+  const x = ARC_CX + ARC_R * Math.sin(thetaRad);
+  const y = ARC_CY - ARC_R * Math.cos(thetaRad);
+  return {
+    leftPct: (x / DOME_WIDTH) * 100,
+    topPx: y,
+    svgX: x,
+  };
+}
 
 export function InstrumentArcDock({ items }: InstrumentArcDockProps) {
   const count = items.length;
+  const itemsKey = items.map((item) => item.id).join('|');
+
+  const containerRef = useRef<HTMLDivElement>(null);
+  const rimPathRef = useRef<SVGPathElement>(null);
+  const domeClipRectRef = useRef<SVGRectElement>(null);
+  const cometHaloRef = useRef<SVGCircleElement>(null);
+  const cometCoreRef = useRef<SVGCircleElement>(null);
+  const slotRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const scaleRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  useEffect(() => {
+    slotRefs.current = slotRefs.current.slice(0, count);
+    scaleRefs.current = scaleRefs.current.slice(0, count);
+
+    const rimPath = rimPathRef.current;
+    if (!rimPath || !containerRef.current) return;
+
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    const totalLen = rimPath.getTotalLength();
+
+    const ctx = gsap.context(() => {
+      if (prefersReducedMotion) {
+        rimPath.style.strokeDasharray = `${totalLen}`;
+        rimPath.style.strokeDashoffset = '0';
+        domeClipRectRef.current?.setAttribute('width', String(DOME_WIDTH));
+        cometHaloRef.current?.setAttribute('opacity', '0');
+        cometCoreRef.current?.setAttribute('opacity', '0');
+        return;
+      }
+
+      rimPath.style.strokeDasharray = `${totalLen}`;
+      rimPath.style.strokeDashoffset = `${totalLen}`;
+      domeClipRectRef.current?.setAttribute('width', '0');
+
+      const tl = gsap.timeline();
+
+      // 1. Sweep the orbital rim and dome fill smoothly from bottom-left to bottom-right
+      const sweepProxy = { progress: 0 };
+      tl.to(
+        sweepProxy,
+        {
+          progress: 1,
+          duration: 0.92,
+          ease: 'power3.inOut',
+          onUpdate: () => {
+            const p = sweepProxy.progress;
+            rimPath.style.strokeDashoffset = String(totalLen * (1 - p));
+            const pt = rimPath.getPointAtLength(p * totalLen);
+            domeClipRectRef.current?.setAttribute('width', String(Math.max(0, pt.x)));
+
+            const tipOpacity =
+              p < 0.05 ? p / 0.05 : p > 0.86 ? Math.max(0, (1 - p) / 0.14) : 1;
+            if (cometHaloRef.current) {
+              cometHaloRef.current.setAttribute('cx', String(pt.x));
+              cometHaloRef.current.setAttribute('cy', String(pt.y));
+              cometHaloRef.current.setAttribute('opacity', String(tipOpacity * 0.38));
+            }
+            if (cometCoreRef.current) {
+              cometCoreRef.current.setAttribute('cx', String(pt.x));
+              cometCoreRef.current.setAttribute('cy', String(pt.y));
+              cometCoreRef.current.setAttribute('opacity', String(tipOpacity));
+            }
+          },
+          onComplete: () => {
+            rimPath.style.strokeDashoffset = '0';
+            domeClipRectRef.current?.setAttribute('width', String(DOME_WIDTH));
+            cometHaloRef.current?.setAttribute('opacity', '0');
+            cometCoreRef.current?.setAttribute('opacity', '0');
+          },
+        },
+        0,
+      );
+
+      // 2. Glide each dental instrument along the arc left-to-right into its seat
+      for (let idx = 0; idx < count; idx++) {
+        const slotEl = slotRefs.current[idx];
+        const btnEl = scaleRefs.current[idx];
+        if (!slotEl || !btnEl) continue;
+
+        const norm = count <= 1 ? 0 : (idx / (count - 1)) * 2 - 1;
+        const targetTheta = (norm * MAX_ANGLE_DEG * Math.PI) / 180;
+        const startTheta = targetTheta - SWEEP_OFFSET_RAD;
+        const startPt = getArcPoint(startTheta);
+        const endPt = getArcPoint(targetTheta);
+
+        slotEl.style.left = `${startPt.leftPct}%`;
+        slotEl.style.top = `${startPt.topPx}px`;
+        slotEl.style.opacity = '0';
+        gsap.set(btnEl, { scale: 0.58 });
+
+        const slotProgress = count <= 1 ? 0.5 : idx / (count - 1);
+        const startAt = 0.08 + slotProgress * 0.46;
+
+        const orbitProxy = { t: 0 };
+        tl.to(
+          orbitProxy,
+          {
+            t: 1,
+            duration: 0.46,
+            ease: 'back.out(1.4)',
+            onUpdate: () => {
+              const curTheta = startTheta + (targetTheta - startTheta) * orbitProxy.t;
+              const curPt = getArcPoint(curTheta);
+              slotEl.style.left = `${curPt.leftPct}%`;
+              slotEl.style.top = `${curPt.topPx}px`;
+              slotEl.style.opacity = String(Math.min(1, orbitProxy.t * 1.65));
+            },
+            onComplete: () => {
+              slotEl.style.left = `${endPt.leftPct}%`;
+              slotEl.style.top = `${endPt.topPx}px`;
+              slotEl.style.opacity = '1';
+            },
+          },
+          startAt,
+        );
+
+        tl.to(
+          btnEl,
+          {
+            scale: 1,
+            duration: 0.44,
+            ease: 'back.out(1.6)',
+            clearProps: 'transform',
+          },
+          startAt,
+        );
+      }
+    }, containerRef);
+
+    return () => ctx.revert();
+  }, [count, itemsKey]);
 
   return (
-    <div className="pointer-events-none absolute bottom-0 left-1/2 z-20 -translate-x-1/2 max-w-[calc(100vw-1rem)] flex justify-center">
+    <div
+      ref={containerRef}
+      className="pointer-events-none absolute bottom-0 left-1/2 z-20 -translate-x-1/2 max-w-[calc(100vw-1rem)] flex justify-center"
+    >
       <div className="relative w-[620px] h-[192px] origin-bottom scale-[0.74] sm:scale-[0.82] lg:scale-95 xl:scale-100">
         {/* Orbital Dome Arc Rising from Bottom Center */}
         <svg
@@ -178,57 +328,72 @@ export function InstrumentArcDock({ items }: InstrumentArcDockProps) {
               <stop offset="78%" stopColor="#52525b" stopOpacity="0.8" />
               <stop offset="100%" stopColor="#3f3f46" stopOpacity="0.15" />
             </linearGradient>
+            <clipPath id="arcDomeReveal">
+              <rect ref={domeClipRectRef} x="0" y="0" width={DOME_WIDTH} height={DOME_HEIGHT} />
+            </clipPath>
           </defs>
 
           <path
             d="M 56 192 A 295 295 0 0 1 564 192 Z"
             fill="url(#arcDomeFill)"
+            clipPath="url(#arcDomeReveal)"
           />
           <path
+            ref={rimPathRef}
             d="M 56 192 A 295 295 0 0 1 564 192"
             stroke="url(#arcRimStroke)"
             strokeWidth="1.5"
           />
+          <circle ref={cometHaloRef} cx="56" cy="192" r="10" fill="#3b82f6" opacity="0" />
+          <circle ref={cometCoreRef} cx="56" cy="192" r="3.5" fill="#93c5fd" opacity="0" />
         </svg>
 
         {/* Direct Dental Instruments Positioned Around the Top Rim */}
         {items.map((item, idx) => {
           const norm = count <= 1 ? 0 : (idx / (count - 1)) * 2 - 1;
           const theta = (norm * MAX_ANGLE_DEG * Math.PI) / 180;
-          const x = ARC_CX + ARC_R * Math.sin(theta);
-          const y = ARC_CY - ARC_R * Math.cos(theta);
-          const leftPct = (x / DOME_WIDTH) * 100;
+          const { leftPct, topPx } = getArcPoint(theta);
 
           return (
-            <button
+            <div
               key={item.id}
-              type="button"
-              onClick={item.onClick}
-              title={item.label}
-              aria-label={item.label}
-              aria-pressed={item.isActive}
-              style={{ left: `${leftPct}%`, top: `${y}px` }}
-              className="group pointer-events-auto absolute -translate-x-1/2 -translate-y-6 flex flex-col items-center focus:outline-none"
+              ref={(el) => {
+                slotRefs.current[idx] = el;
+              }}
+              style={{ left: `${leftPct}%`, top: `${topPx}px` }}
+              className="pointer-events-none absolute -translate-x-1/2 -translate-y-6"
             >
-              <span
-                className={`flex h-12 w-12 items-center justify-center rounded-full border shadow-lg transition-all duration-150 group-hover:scale-105 ${
-                  item.isActive
-                    ? 'border-[#3b82f6] bg-[#3b82f6] text-black'
-                    : 'border-[#3a3a42] bg-[#202024] text-[#3b82f6] group-hover:bg-[#2a2a30] group-active:border-[#3b82f6] group-active:bg-[#3b82f6] group-active:text-black'
-                }`}
+              <button
+                ref={(el) => {
+                  scaleRefs.current[idx] = el;
+                }}
+                type="button"
+                onClick={item.onClick}
+                title={item.label}
+                aria-label={item.label}
+                aria-pressed={item.isActive}
+                className="group pointer-events-auto flex flex-col items-center focus:outline-none"
               >
-                <DentalInstrumentGraphic id={item.id} />
-              </span>
-              <span
-                className={`mt-1.5 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[10px] font-semibold tracking-tight transition-colors ${
-                  item.isActive
-                    ? 'bg-[#3b82f6] text-black'
-                    : 'text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)] group-active:bg-[#3b82f6] group-active:text-black'
-                }`}
-              >
-                {item.shortLabel}
-              </span>
-            </button>
+                <span
+                  className={`flex h-12 w-12 items-center justify-center rounded-full border shadow-lg transition-all duration-150 group-hover:scale-105 ${
+                    item.isActive
+                      ? 'border-[#3b82f6] bg-[#3b82f6] text-black'
+                      : 'border-[#3a3a42] bg-[#202024] text-[#3b82f6] group-hover:bg-[#2a2a30] group-active:border-[#3b82f6] group-active:bg-[#3b82f6] group-active:text-black'
+                  }`}
+                >
+                  <DentalInstrumentGraphic id={item.id} />
+                </span>
+                <span
+                  className={`mt-1.5 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[10px] font-semibold tracking-tight transition-colors ${
+                    item.isActive
+                      ? 'bg-[#3b82f6] text-black'
+                      : 'text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)] group-active:bg-[#3b82f6] group-active:text-black'
+                  }`}
+                >
+                  {item.shortLabel}
+                </span>
+              </button>
+            </div>
           );
         })}
       </div>
