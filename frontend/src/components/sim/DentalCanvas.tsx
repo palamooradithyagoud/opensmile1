@@ -18,7 +18,7 @@ function ControlsRig() {
       makeDefault
       args={[camera, gl.domElement]}
       domElement={gl.domElement}
-      target={[0, -0.08, 0]}
+      target={[0, -0.02, 0]}
       enabled={canOrbit}
       enableDamping={true}
       dampingFactor={0.08}
@@ -47,7 +47,7 @@ export function DentalCanvas() {
 
   return (
     <div className="relative z-0 h-full w-full touch-none select-none bg-gradient-to-b from-slate-950 via-slate-900 to-slate-950">
-      <Canvas shadows camera={{ position: [0.35, 1.45, 2.85], fov: 40 }}>
+      <Canvas shadows camera={{ position: [0.24, 1.66, 2.95], fov: 40 }}>
         <color attach="background" args={['#0b1120']} />
 
         {/* Crisp clinical studio lighting */}
