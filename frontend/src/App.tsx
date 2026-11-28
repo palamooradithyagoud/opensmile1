@@ -1384,7 +1384,7 @@ function OpenSmilePillNavbar({
   return (
     <>
       <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 w-[94%] lg:w-fit max-w-[96%]">
-        <header className="flex items-center justify-between lg:justify-start gap-4 md:gap-5 px-5 md:px-6 py-2.5 rounded-full bg-[#111115]/95 backdrop-blur-md border border-white/10 shadow-[0_12px_36px_rgba(0,0,0,0.28)] text-white">
+        <header className="flex items-center justify-between lg:justify-start gap-4 md:gap-5 px-5 md:px-6 py-2.5 rounded-full bg-[#161618] border border-[#2a2a2e] shadow-[0_12px_36px_rgba(0,0,0,0.45)] text-white">
           <a
             href="#home"
             onClick={(e) => {
@@ -1429,7 +1429,11 @@ function OpenSmilePillNavbar({
                 setProfileOpen(true);
               }}
               aria-label="Open profile badge"
-              className="w-8 h-8 rounded-full border bg-blue-600/20 hover:bg-blue-600 border-blue-400/35 hover:border-blue-500 text-blue-200 hover:text-white flex items-center justify-center transition-colors"
+              className={`w-8 h-8 rounded-full border flex items-center justify-center transition-colors ${
+                profileOpen
+                  ? 'bg-[#3b82f6] border-[#3b82f6] text-black'
+                  : 'bg-[#202024] border-[#303036] text-white hover:bg-[#2a2a30] active:bg-[#3b82f6] active:border-[#3b82f6] active:text-black'
+              }`}
             >
               <svg
                 width="16"
@@ -1464,7 +1468,7 @@ function OpenSmilePillNavbar({
         </header>
 
         {mobileOpen && (
-          <div className="lg:hidden mt-2 rounded-2xl bg-[#111115]/95 backdrop-blur-md border border-white/10 shadow-2xl p-3 flex flex-col gap-1">
+          <div className="lg:hidden mt-2 rounded-2xl bg-[#161618] border border-[#2a2a2e] shadow-2xl p-3 flex flex-col gap-1">
             {portalNavLinks.map((item) => (
               <a
                 key={item.label}
@@ -2547,6 +2551,7 @@ export function App() {
   const [showSplash, setShowSplash] = useState(true);
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [portalTab, setPortalTab] = useState('Home');
+  const [lastPortalTab, setLastPortalTab] = useState('Home');
   const [roadmapResetKey, setRoadmapResetKey] = useState(0);
   const [hidePortalNavbar, setHidePortalNavbar] = useState(false);
   const handleSplashComplete = useCallback(() => setShowSplash(false), []);
@@ -2555,25 +2560,37 @@ export function App() {
     <>
       {showSplash && <SplashScreen onComplete={handleSplashComplete} />}
       {isLoggedIn ? (
-        <div className="min-h-screen bg-white">
-          {!hidePortalNavbar && (
+        <div className={portalTab === 'Simulators' ? 'min-h-screen bg-[#18181b]' : 'min-h-screen bg-white'}>
+          {!hidePortalNavbar && portalTab !== 'Simulators' && (
             <OpenSmilePillNavbar
               activeTab={portalTab}
               onSelectTab={(label) => {
                 if (label === 'Roadmaps' && portalTab === 'Roadmaps') {
                   setRoadmapResetKey((k) => k + 1);
                 }
+                if (label !== 'Simulators') {
+                  setLastPortalTab(label);
+                }
                 setPortalTab(label);
               }}
               onSignOut={() => {
                 setIsLoggedIn(false);
                 setPortalTab('Home');
+                setLastPortalTab('Home');
                 setHidePortalNavbar(false);
                 window.scrollTo({ top: 0 });
               }}
             />
           )}
-          {portalTab === 'Simulators' && <SimPreview embedded />}
+          {portalTab === 'Simulators' && (
+            <SimPreview
+              embedded
+              onBack={() => {
+                setPortalTab(lastPortalTab);
+                window.scrollTo({ top: 0 });
+              }}
+            />
+          )}
           {portalTab === 'Roadmaps' && (
             <DentalRoadmap
               resetSignal={roadmapResetKey}
