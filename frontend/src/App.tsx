@@ -10,6 +10,8 @@ import {
   type LearningUnitEntry,
 } from './components/ChapterLearningView';
 import { SimPreview } from './pages/SimPreview';
+import LanyardBadge from './components/ui/LanyardBadge';
+import { FreeCoursesView } from './components/FreeCoursesView';
 
 const HERO_IMAGE = '/hero-tooth.jpg';
 
@@ -909,11 +911,10 @@ function DentalRoadmap({
                   setComingSoonPractice({ label: item.label, unitId: firstSubjectId });
                 }
               }}
-              className={`w-full rounded-xl px-3 py-2 flex items-center justify-between gap-2.5 border text-left hover:brightness-95 transition-all ${
-                item.kind === 'guide'
+              className={`w-full rounded-xl px-3 py-2 flex items-center justify-between gap-2.5 border text-left hover:brightness-95 transition-all ${item.kind === 'guide'
                   ? 'bg-slate-50 border-dashed border-slate-300'
                   : 'bg-amber-50 border-amber-300'
-              }`}
+                }`}
             >
               <div className="flex items-center gap-2.5 min-w-0">
                 {item.kind === 'guide' ? (
@@ -1186,8 +1187,8 @@ function DentalRoadmap({
                         >
                           <span
                             className={`min-w-[2.4rem] px-1.5 py-0.5 rounded-md border text-xs font-bold text-center tabular-nums transition-colors ${isDone
-                                ? `${theme.badgeBg} border-transparent text-white`
-                                : 'bg-white border-neutral-300 text-neutral-800'
+                              ? `${theme.badgeBg} border-transparent text-white`
+                              : 'bg-white border-neutral-300 text-neutral-800'
                               }`}
                           >
                             {subject.id}.{idx + 1}
@@ -1358,87 +1359,181 @@ function OpenSmilePillNavbar({
   onSignOut: () => void;
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+
+  useEffect(() => {
+    if (!profileOpen) return;
+    document.body.style.overflow = 'hidden';
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setProfileOpen(false);
+    };
+    window.addEventListener('keydown', handleEscape);
+    return () => {
+      document.body.style.overflow = '';
+      window.removeEventListener('keydown', handleEscape);
+    };
+  }, [profileOpen]);
 
   const handleLinkClick = (label: string) => {
     onSelectTab(label);
     setMobileOpen(false);
+    setProfileOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   return (
-    <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 w-[94%] lg:w-fit max-w-[96%]">
-      <header className="flex items-center justify-between lg:justify-start gap-4 md:gap-6 px-5 md:px-6 py-3 rounded-full bg-[#111115]/95 backdrop-blur-md border border-white/10 shadow-[0_12px_36px_rgba(0,0,0,0.28)] text-white">
-        <a
-          href="#home"
-          onClick={(e) => {
-            e.preventDefault();
-            onSignOut();
-          }}
-          className="flex items-center text-white shrink-0"
-        >
-          <span className="text-sm md:text-base font-bold tracking-tight whitespace-nowrap">
-            OpenSmile
-          </span>
-        </a>
+    <>
+      <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 w-[94%] lg:w-fit max-w-[96%]">
+        <header className="flex items-center justify-between lg:justify-start gap-4 md:gap-5 px-5 md:px-6 py-2.5 rounded-full bg-[#111115]/95 backdrop-blur-md border border-white/10 shadow-[0_12px_36px_rgba(0,0,0,0.28)] text-white">
+          <a
+            href="#home"
+            onClick={(e) => {
+              e.preventDefault();
+              onSignOut();
+            }}
+            className="flex items-center text-white shrink-0"
+          >
+            <span className="text-sm md:text-base font-bold tracking-tight whitespace-nowrap">
+              OpenSmile
+            </span>
+          </a>
 
-        <span className="hidden lg:block h-5 w-px bg-white/15" />
+          <span className="hidden lg:block h-5 w-px bg-white/15" />
 
-        <nav className="hidden lg:flex items-center gap-6" aria-label="OpenSmile portal navigation">
-          {portalNavLinks.map((item) => (
-            <a
-              key={item.label}
-              href={`#${item.targetId}`}
-              onClick={(e) => {
-                e.preventDefault();
-                handleLinkClick(item.label);
-              }}
-              className={`text-sm font-medium transition-colors whitespace-nowrap ${activeTab === item.label
+          <nav className="hidden lg:flex items-center gap-6" aria-label="OpenSmile portal navigation">
+            {portalNavLinks.map((item) => (
+              <a
+                key={item.label}
+                href={`#${item.targetId}`}
+                onClick={(e) => {
+                  e.preventDefault();
+                  handleLinkClick(item.label);
+                }}
+                className={`text-sm font-medium transition-colors whitespace-nowrap ${activeTab === item.label
                   ? 'text-white'
                   : 'text-neutral-400 hover:text-white'
-                }`}
-            >
-              {item.label}
-            </a>
-          ))}
-        </nav>
+                  }`}
+              >
+                {item.label}
+              </a>
+            ))}
+          </nav>
 
-        <button
-          type="button"
-          onClick={() => setMobileOpen((prev) => !prev)}
-          className="lg:hidden w-8 h-8 flex items-center justify-center rounded-full hover:bg-white/10 text-white"
-          aria-label="Toggle portal menu"
-        >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-            {mobileOpen ? (
-              <path d="M18 6 6 18M6 6l12 12" />
-            ) : (
-              <path d="M4 7h16M4 12h16M4 17h16" />
-            )}
-          </svg>
-        </button>
-      </header>
+          <span className="hidden lg:block h-5 w-px bg-white/15" />
 
-      {mobileOpen && (
-        <div className="lg:hidden mt-2 rounded-2xl bg-[#111115]/95 backdrop-blur-md border border-white/10 shadow-2xl p-3 flex flex-col gap-1">
-          {portalNavLinks.map((item) => (
-            <a
-              key={item.label}
-              href={`#${item.targetId}`}
-              onClick={(e) => {
-                e.preventDefault();
-                handleLinkClick(item.label);
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setMobileOpen(false);
+                setProfileOpen(true);
               }}
-              className={`px-4 py-2.5 rounded-xl text-sm font-medium transition-colors ${activeTab === item.label
+              aria-label="Open profile badge"
+              className="w-8 h-8 rounded-full border bg-blue-600/20 hover:bg-blue-600 border-blue-400/35 hover:border-blue-500 text-blue-200 hover:text-white flex items-center justify-center transition-colors"
+            >
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" />
+                <circle cx="12" cy="7" r="4" />
+              </svg>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setMobileOpen((prev) => !prev)}
+              className="lg:hidden w-8 h-8 flex items-center justify-center rounded-full hover:bg-white/10 text-white"
+              aria-label="Toggle portal menu"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                {mobileOpen ? (
+                  <path d="M18 6 6 18M6 6l12 12" />
+                ) : (
+                  <path d="M4 7h16M4 12h16M4 17h16" />
+                )}
+              </svg>
+            </button>
+          </div>
+        </header>
+
+        {mobileOpen && (
+          <div className="lg:hidden mt-2 rounded-2xl bg-[#111115]/95 backdrop-blur-md border border-white/10 shadow-2xl p-3 flex flex-col gap-1">
+            {portalNavLinks.map((item) => (
+              <a
+                key={item.label}
+                href={`#${item.targetId}`}
+                onClick={(e) => {
+                  e.preventDefault();
+                  handleLinkClick(item.label);
+                }}
+                className={`px-4 py-2.5 rounded-xl text-sm font-medium transition-colors ${activeTab === item.label
                   ? 'bg-white/10 text-white'
                   : 'text-neutral-300 hover:bg-white/5 hover:text-white'
-                }`}
+                  }`}
+              >
+                {item.label}
+              </a>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Interactive OpenSmile Lanyard Badge Profile Modal */}
+      {profileOpen && (
+        <div
+          className="fixed inset-0 z-[120] bg-[#fafafa]"
+          style={{
+            backgroundImage: 'radial-gradient(#d4d4d8 1px, transparent 1px)',
+            backgroundSize: '20px 20px',
+          }}
+          role="dialog"
+          aria-modal="true"
+          aria-label="OpenSmile Student Lanyard Profile"
+        >
+          <div className="absolute left-4 top-4 z-20 flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setProfileOpen(false)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-neutral-200 bg-white/90 px-4 py-2 text-sm font-medium text-neutral-900 shadow-sm backdrop-blur transition-colors hover:bg-neutral-100"
             >
-              {item.label}
-            </a>
-          ))}
+              <span aria-hidden="true">←</span>
+              <span>Back</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setProfileOpen(false);
+                onSignOut();
+              }}
+              className="inline-flex items-center rounded-full border border-red-200 bg-white/90 px-4 py-2 text-sm font-medium text-red-600 shadow-sm backdrop-blur transition-colors hover:bg-red-50"
+            >
+              Sign out
+            </button>
+          </div>
+
+          <LanyardBadge
+            strapText="opensmile"
+            strapLabel="OPENSMILE"
+            strapColor="#1D4ED8"
+            strapInkColor="#DBEAFE"
+            inkColor="#1E40AF"
+            cardColor="#EFF6FF"
+            title="OpenSmile"
+            subtitle="Dental Education Portal · 2026"
+            name="OpenSmile Student"
+            role="BDS Clinical Member"
+            height="100svh"
+          />
         </div>
       )}
-    </div>
+    </>
   );
 }
 
@@ -2485,6 +2580,7 @@ export function App() {
               onFullscreenViewChange={setHidePortalNavbar}
             />
           )}
+          {portalTab === 'Free Courses' && <FreeCoursesView />}
         </div>
       ) : (
         <LandingPage

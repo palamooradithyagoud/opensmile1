@@ -1,0 +1,13 @@
+# OpenSmile FastAPI Backend & 3D Asset Pipeline Dependencies
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+sqlalchemy>=2.0.35
+psycopg[binary]>=3.2.0
+python-dotenv>=1.0.1
+pydantic>=2.9.0
+httpx>=0.27.0
+
+# 3D Molar GLB Asset Generator (backend/scripts/generate_tooth.py)
+numpy>=2.0.0
+trimesh>=4.4.0
+manifold3d>=2.5.0

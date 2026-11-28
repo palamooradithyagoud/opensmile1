@@ -1,0 +1,1 @@
+"""OpenSmile FastAPI backend package."""

@@ -166,20 +166,24 @@ SOUND_SPECS: list[dict[str, object]] = [
 ]
 
 
-def load_api_key(root_dir: Path) -> str:
+def load_api_key(repo_root: Path) -> str:
     env_key = os.environ.get("ELEVENLABS_API_KEY", "").strip()
     if env_key:
         return env_key
 
-    env_file = root_dir / ".env"
-    if env_file.exists():
-        for raw_line in env_file.read_text(encoding="utf-8").splitlines():
-            line = raw_line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            k, v = line.split("=", 1)
-            if k.strip() == "ELEVENLABS_API_KEY":
-                return v.strip().strip('"').strip("'")
+    for env_file in (
+        repo_root / ".env",
+        repo_root / "frontend" / ".env",
+        repo_root / "backend" / ".env",
+    ):
+        if env_file.exists():
+            for raw_line in env_file.read_text(encoding="utf-8").splitlines():
+                line = raw_line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                if k.strip() == "ELEVENLABS_API_KEY":
+                    return v.strip().strip('"').strip("'")
 
     raise RuntimeError("ELEVENLABS_API_KEY not found in environment or .env")
 
@@ -235,10 +239,15 @@ def generate_clip(api_key: str, spec: dict[str, object], out_path: Path) -> None
 
 
 def main() -> None:
-    root_dir = Path(__file__).resolve().parent.parent
-    out_dir = root_dir / "public" / "audio"
+    repo_root = Path(__file__).resolve().parent.parent.parent
+    frontend_public = repo_root / "frontend" / "public"
+    out_dir = (
+        frontend_public / "audio"
+        if frontend_public.exists()
+        else repo_root / "public" / "audio"
+    )
     out_dir.mkdir(parents=True, exist_ok=True)
-    api_key = load_api_key(root_dir)
+    api_key = load_api_key(repo_root)
 
     for spec in SOUND_SPECS:
         name = str(spec["name"])
