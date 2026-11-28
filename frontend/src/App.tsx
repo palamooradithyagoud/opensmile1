@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { DentalAnatomyAnimation } from './components/DentalAnatomyAnimation';
 import { DentalMaterialsAnimation } from './components/DentalMaterialsAnimation';
 import { ToothMorphologyGame } from './components/ToothMorphologyGame';
@@ -14,7 +14,7 @@ import LanyardBadge from './components/ui/LanyardBadge';
 import { ToothNavbar } from './components/ui/ToothNavbar';
 import { FreeCoursesView } from './components/FreeCoursesView';
 
-const HERO_IMAGE = '/hero-tooth.jpg';
+const HERO_IMAGE = '/hero-tooth.png';
 
 const section2Images = [
   { src: '/section2-card.png', alt: '3D dental education simulator' },
@@ -46,124 +46,6 @@ const navLinks = [
   { label: 'Features', targetId: 'features' },
   { label: 'Pricing', targetId: 'pricing' },
 ];
-
-interface MaskPosition {
-  x: number;
-  y: number;
-  sw: number;
-  sh: number;
-}
-
-const DEFAULT_POSITION: MaskPosition = { x: 0, y: 0, sw: 0, sh: 0 };
-
-function getRelativeOffset(el: HTMLElement, container: HTMLElement): { x: number; y: number } {
-  let x = 0;
-  let y = 0;
-  let current: HTMLElement | null = el;
-
-  while (current && current !== container) {
-    x += current.offsetLeft;
-    y += current.offsetTop;
-    const parent = current.offsetParent as HTMLElement | null;
-    if (!parent) break;
-    if (parent === container) break;
-    if (container.contains(parent)) {
-      x += parent.clientLeft;
-      y += parent.clientTop;
-      current = parent;
-    } else {
-      if (parent === container.offsetParent) {
-        x -= container.offsetLeft;
-        y -= container.offsetTop;
-      }
-      break;
-    }
-  }
-
-  return { x, y };
-}
-
-function useIsMobile(): boolean {
-  const [isMobile, setIsMobile] = useState<boolean>(() =>
-    typeof window !== 'undefined' ? window.matchMedia('(max-width: 767px)').matches : false,
-  );
-
-  useEffect(() => {
-    const mq = window.matchMedia('(max-width: 767px)');
-    const onChange = (e: MediaQueryListEvent) => setIsMobile(e.matches);
-    setIsMobile(mq.matches);
-    mq.addEventListener('change', onChange);
-    return () => mq.removeEventListener('change', onChange);
-  }, []);
-
-  return isMobile;
-}
-
-function useMaskPositions(
-  sectionRef: React.RefObject<HTMLElement | null>,
-  cardRefs: React.MutableRefObject<(HTMLDivElement | null)[]>,
-): MaskPosition[] {
-  const [positions, setPositions] = useState<MaskPosition[]>([]);
-
-  useLayoutEffect(() => {
-    const section = sectionRef.current;
-    if (!section) return;
-
-    const measure = () => {
-      const sw = section.clientWidth;
-      const sh = section.clientHeight;
-      const next = cardRefs.current.map((card) => {
-        if (!card) return { x: 0, y: 0, sw, sh };
-        const { x, y } = getRelativeOffset(card, section);
-        return { x, y, sw, sh };
-      });
-      setPositions(next);
-    };
-
-    measure();
-
-    const observer = new ResizeObserver(() => {
-      measure();
-    });
-    observer.observe(section);
-
-    let cancelled = false;
-    document.fonts?.ready.then(() => {
-      if (!cancelled) measure();
-    });
-
-    return () => {
-      cancelled = true;
-      observer.disconnect();
-    };
-  }, [sectionRef, cardRefs]);
-
-  return positions;
-}
-
-function useImageAspect(src: string): number {
-  const [aspect, setAspect] = useState(0);
-
-  useEffect(() => {
-    let cancelled = false;
-    const img = new Image();
-    const update = () => {
-      if (!cancelled && img.naturalHeight > 0) {
-        setAspect(img.naturalWidth / img.naturalHeight);
-      }
-    };
-    img.onload = update;
-    img.src = src;
-    if (img.complete && img.naturalHeight > 0) {
-      update();
-    }
-    return () => {
-      cancelled = true;
-    };
-  }, [src]);
-
-  return aspect;
-}
 
 function useStaggeredReveal(count: number, threshold = 0.15) {
   const containerRef = useRef<HTMLElement | null>(null);
@@ -201,91 +83,6 @@ function useStaggeredReveal(count: number, threshold = 0.15) {
   );
 
   return { containerRef, getAnimStyle };
-}
-
-interface MaskedCardProps {
-  bgImage: string;
-  position: MaskPosition;
-  imageAspect: number;
-  focalX: number;
-  focalY?: number;
-  fitMode?: 'cover' | 'contain-right';
-  topInset?: number;
-  sideInset?: number;
-  bottomInset?: number;
-  className?: string;
-  children?: React.ReactNode;
-  cardRef?: React.Ref<HTMLDivElement>;
-  style?: React.CSSProperties;
-}
-
-function MaskedCard({
-  bgImage,
-  position,
-  imageAspect,
-  focalX,
-  focalY = 0.15,
-  fitMode = 'cover',
-  topInset = 0,
-  sideInset = 0,
-  bottomInset = 0,
-  className = '',
-  children,
-  cardRef,
-  style,
-}: MaskedCardProps) {
-  let bgWidth = 0;
-  let bgHeight = 0;
-  let bgPos: string | undefined;
-
-  if (imageAspect > 0 && position.sw > 0 && position.sh > 0) {
-    if (fitMode === 'contain-right') {
-      const availW = Math.max(0, position.sw - sideInset * 2);
-      const availH = Math.max(0, position.sh - topInset - bottomInset);
-      bgWidth = Math.min(availW, availH * imageAspect);
-      bgHeight = bgWidth / imageAspect;
-
-      if (availW > bgWidth) {
-        const originX = sideInset + (availW - bgWidth);
-        const originY = topInset + (availH - bgHeight) * 0.5;
-        bgPos = `${originX - position.x}px ${originY - position.y}px`;
-      } else {
-        const originX = sideInset;
-        const originY = topInset + (availH - bgHeight) * 0.36;
-        bgPos = `${originX - position.x}px ${originY - position.y}px`;
-      }
-    } else {
-      const widthAtHeight = position.sh * imageAspect;
-      let focalOffsetX = 0;
-      let focalOffsetY = 0;
-      if (widthAtHeight >= position.sw) {
-        bgWidth = widthAtHeight;
-        bgHeight = position.sh;
-        focalOffsetX = (bgWidth - position.sw) * focalX;
-      } else {
-        bgWidth = position.sw;
-        bgHeight = position.sw / imageAspect;
-        focalOffsetY = (bgHeight - position.sh) * focalY;
-      }
-      bgPos = `-${position.x + focalOffsetX}px -${position.y + focalOffsetY}px`;
-    }
-  }
-
-  return (
-    <div
-      ref={cardRef}
-      className={className}
-      style={{
-        ...style,
-        backgroundImage: `url("${bgImage}")`,
-        backgroundSize: bgWidth > 0 ? `${bgWidth}px ${bgHeight}px` : fitMode === 'contain-right' ? 'contain' : 'cover',
-        backgroundPosition: bgPos,
-        backgroundRepeat: 'no-repeat',
-      }}
-    >
-      {children}
-    </div>
-  );
 }
 
 type RoadmapColor = 'indigo' | 'pink' | 'red' | 'lime' | 'blue' | 'zinc';
@@ -2162,13 +1959,7 @@ function Footer() {
 }
 
 function LandingPage({ onLogin }: { onLogin: () => void }) {
-  const isMobile = useIsMobile();
-
-  const section1Ref = useRef<HTMLElement | null>(null);
-  const s1CardRefs = useRef<(HTMLDivElement | null)[]>([]);
   const s1Reveal = useStaggeredReveal(4);
-  const s1Positions = useMaskPositions(section1Ref, s1CardRefs);
-  const s1ImageAspect = useImageAspect(HERO_IMAGE);
 
   const s2Reveal = useStaggeredReveal(4);
   const [simSlide, setSimSlide] = useState({ active: 0, prev: 0 });
@@ -2206,64 +1997,59 @@ function LandingPage({ onLogin }: { onLogin: () => void }) {
       <section
         id="home"
         ref={(el) => {
-          section1Ref.current = el;
           s1Reveal.containerRef.current = el;
         }}
-        className="h-screen w-full overflow-hidden flex flex-col pt-[84px] md:pt-[clamp(5.25rem,9.5vh,6rem)] px-3 md:px-5 pb-1.5 md:pb-2 gap-1.5 md:gap-2"
+        className="min-h-screen md:h-screen w-full overflow-hidden flex flex-col pt-[84px] md:pt-[clamp(5.25rem,9.5vh,6rem)] px-3 md:px-5 pb-2 md:pb-3"
       >
-        {featureBars.map((label, i) => (
-          <MaskedCard
-            key={label}
-            bgImage={HERO_IMAGE}
-            position={s1Positions[i] ?? DEFAULT_POSITION}
-            imageAspect={s1ImageAspect}
-            focalX={isMobile ? 0.7 : 0.8}
-            fitMode="contain-right"
-            topInset={s1Positions[0]?.y ?? 84}
-            sideInset={isMobile ? 12 : 20}
-            bottomInset={isMobile ? 6 : 8}
-            cardRef={(el) => {
-              s1CardRefs.current[i] = el;
-            }}
-            style={s1Reveal.getAnimStyle(i)}
-            className="w-full h-14 md:h-[clamp(3rem,8.2vh,5rem)] shrink-0 rounded-xl md:rounded-2xl overflow-hidden relative bg-black"
-          >
-            <span className="flex items-center justify-center h-full text-white text-lg md:text-3xl font-bold text-center relative z-10 [text-shadow:0_2px_14px_rgba(0,0,0,0.95),0_0_6px_rgba(0,0,0,0.9)]">
-              {label}
-            </span>
-          </MaskedCard>
-        ))}
+        <div className="relative flex-1 min-h-0 rounded-2xl md:rounded-3xl overflow-hidden bg-gradient-to-br from-[#eff6ff] via-[#dbeafe] to-[#bae6fd] border border-sky-200/80 shadow-[0_12px_40px_rgba(37,99,235,0.08)] flex flex-col md:flex-row items-stretch justify-between">
+          <div className="pointer-events-none absolute -top-24 -left-24 w-80 h-80 rounded-full bg-white/70 blur-3xl" />
+          <div className="pointer-events-none absolute -bottom-24 right-1/4 w-96 h-96 rounded-full bg-sky-300/35 blur-3xl" />
 
-        <MaskedCard
-          bgImage={HERO_IMAGE}
-          position={s1Positions[3] ?? DEFAULT_POSITION}
-          imageAspect={s1ImageAspect}
-          focalX={isMobile ? 0.7 : 0.8}
-          fitMode="contain-right"
-          topInset={s1Positions[0]?.y ?? 84}
-          sideInset={isMobile ? 12 : 20}
-          bottomInset={isMobile ? 6 : 8}
-          cardRef={(el) => {
-            s1CardRefs.current[3] = el;
-          }}
-          style={s1Reveal.getAnimStyle(3)}
-          className="w-full flex-1 min-h-0 rounded-xl md:rounded-2xl overflow-hidden relative bg-black"
-        >
-          <p className="absolute top-4 left-4 md:top-7 md:left-7 text-white/90 text-xs md:text-sm font-semibold leading-4 md:leading-5 max-w-[200px] md:max-w-[300px] z-10 [text-shadow:0_2px_10px_rgba(0,0,0,0.9)]">
-            We wish to provide professional dental Resources
-            <br />
-            that match the current technologies
-          </p>
+          {/* Left Content */}
+          <div className="relative z-10 flex flex-col justify-between gap-6 p-6 sm:p-8 md:p-10 lg:p-12 md:w-[48%]">
+            <div className="space-y-5">
+              <div style={s1Reveal.getAnimStyle(0)} className="flex flex-wrap gap-2">
+                {featureBars.map((label) => (
+                  <span
+                    key={label}
+                    className="inline-flex items-center px-3.5 py-1.5 rounded-full bg-white/90 border border-sky-200 text-xs sm:text-sm font-semibold text-slate-800 shadow-sm"
+                  >
+                    {label}
+                  </span>
+                ))}
+              </div>
 
-          <div className="absolute bottom-5 left-3 md:bottom-8 md:left-4 z-10 [text-shadow:0_4px_24px_rgba(0,0,0,0.9)]">
-            <span className="block text-white text-base md:text-2xl font-semibold mb-1 md:mb-2">
-              by team
-            </span>
-            <h1 className="text-blue-500 text-[clamp(3rem,min(11vw,15.5vh),11rem)] font-bold leading-[0.82] tracking-tight">
-              Matrix
-            </h1>
+              <p
+                style={s1Reveal.getAnimStyle(1)}
+                className="text-slate-800 text-sm sm:text-base md:text-lg font-semibold leading-relaxed max-w-md"
+              >
+                We wish to provide professional dental Resources
+                <br className="hidden sm:inline" /> that match the current technologies
+              </p>
+            </div>
+
+            <div style={s1Reveal.getAnimStyle(2)} className="pt-2">
+              <span className="block text-slate-700 text-base md:text-2xl font-semibold mb-1 md:mb-2">
+                by team
+              </span>
+              <h1 className="text-blue-600 text-[clamp(3.25rem,min(10.5vw,15vh),10rem)] font-bold leading-[0.84] tracking-tight">
+                Matrix
+              </h1>
+            </div>
           </div>
-        </MaskedCard>
+
+          {/* Right Uninterrupted Hero Illustration */}
+          <div
+            style={s1Reveal.getAnimStyle(3)}
+            className="relative z-10 flex-1 min-h-[280px] md:min-h-0 flex items-end justify-center md:justify-end px-4 pt-2 pb-0 md:pt-6 md:pr-6 lg:pr-10"
+          >
+            <img
+              src={HERO_IMAGE}
+              alt="Dental specialists restoring an implant tooth"
+              className="max-h-full w-auto max-w-full object-contain object-bottom drop-shadow-[0_18px_36px_rgba(30,64,175,0.14)] select-none"
+            />
+          </div>
+        </div>
       </section>
 
       {/* SECTION 2 - SMILE GALLERY */}
