@@ -1,5 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { DentalCanvas, OperationResultModal } from '../components/sim';
+import {
+  DentalCanvas,
+  InstrumentArcDock,
+  OperationResultModal,
+  SHORT_TOOL_LABELS,
+  type ArcInstrumentItem,
+} from '../components/sim';
 import { SimSoundController } from '../components/sim/SimSoundController';
 import { simAudio } from '../components/sim/simAudio';
 import {
@@ -312,6 +318,22 @@ export function SimPreview({ onBack }: SimPreviewProps) {
   const currentOpMeta = OPERATIONS.find((op) => op.id === operationType) ?? OPERATIONS[0];
 
   const activeTools = TOOLS_BY_OP[operationType];
+  const arcInstruments: ArcInstrumentItem[] = [
+    {
+      id: 'bottle',
+      label: hasAnesthesiaBottle ? 'Anesthesia Bottle (On)' : 'Anesthesia Bottle',
+      shortLabel: SHORT_TOOL_LABELS.bottle,
+      isActive: hasAnesthesiaBottle,
+      onClick: () => toggleAnesthesiaBottle(),
+    },
+    ...activeTools.map((tool) => ({
+      id: tool.id,
+      label: tool.label,
+      shortLabel: SHORT_TOOL_LABELS[tool.id],
+      isActive: activeTool === tool.id,
+      onClick: () => toggleTool(tool.id),
+    })),
+  ];
   const dynamicMetric =
     operationType === 'cavity_removal'
       ? {
@@ -822,35 +844,8 @@ export function SimPreview({ onBack }: SimPreviewProps) {
         </section>
       </aside>
 
-      {/* BOTTOM CENTER: Compact Instrument Dock & Utilities (Unobstructed Crown Above) */}
-      <div className="pointer-events-none absolute bottom-3.5 left-1/2 z-20 -translate-x-1/2 flex flex-col items-center gap-1.5 max-w-[96vw]">
-        <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 rounded-2xl border border-[#2a2a2e] bg-[#161618] p-1.5 shadow-xl">
-          <button
-            type="button"
-            onClick={() => toggleAnesthesiaBottle()}
-            className={`rounded-xl px-3 py-1.5 text-xs sm:text-sm font-medium transition-colors ${getSimButtonClass(
-              hasAnesthesiaBottle,
-            )}`}
-          >
-            {hasAnesthesiaBottle ? 'Anesthesia Bottle (On)' : 'Anesthesia Bottle'}
-          </button>
-
-          <div className="h-5 w-px bg-[#2e2e33]" />
-
-          {activeTools.map((tool) => (
-            <button
-              key={tool.id}
-              type="button"
-              onClick={() => toggleTool(tool.id)}
-              className={`rounded-xl px-3 py-1.5 text-xs sm:text-sm font-medium transition-colors ${getSimButtonClass(
-                activeTool === tool.id,
-              )}`}
-            >
-              {tool.label}
-            </button>
-          ))}
-        </div>
-      </div>
+      {/* BOTTOM CENTER: Curved Surgical Instrument Arc */}
+      <InstrumentArcDock items={arcInstruments} />
 
       <OperationResultModal />
     </div>
