@@ -5,15 +5,17 @@ import * as THREE from 'three';
 import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ToothLayer, useSimStore } from '../../store/useSimStore';
 import { RealisticBleedEffects } from './RealisticBleedEffects';
+import { OperationVisuals } from './OperationVisuals';
+import { simAudio } from './simAudio';
 
 interface LayeredToothProps {
   targetRef: React.MutableRefObject<THREE.Vector3>;
   normalRef: React.MutableRefObject<THREE.Vector3>;
 }
 
-const TOTAL_CARIES_NODULES = 28;
 const MODEL_PATH = '/models/molar_case1.glb';
 const OCCLUSAL_TOP_Y = 0.95;
+const CARIES_BRUSH_RADIUS = 0.13;
 
 function classifyMeshName(name: string): ToothLayer {
   if (name === 'Gingiva_Collar') return 'gum';
@@ -96,9 +98,15 @@ function applyBiologicalVertexShading(
   geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 }
 
+const YELLOW_STAINED_ENAMEL = new THREE.Color('#d9ac4b');
+const NATURAL_WHITE_ENAMEL = new THREE.Color('#ffffff');
+
 export function LayeredTooth({ targetRef, normalRef }: LayeredToothProps) {
   const gltf = useGLTF(MODEL_PATH);
 
+  const operationType = useSimStore((s) => s.operationType);
+  const whiteningProgressPct = useSimStore((s) => s.whiteningProgressPct);
+  const plaqueCleanedPct = useSimStore((s) => s.plaqueCleanedPct);
   const activeTool = useSimStore((s) => s.activeTool);
   const isDrilling = useSimStore((s) => s.isDrilling);
   const isFlinching = useSimStore((s) => s.isFlinching);
@@ -108,8 +116,14 @@ export function LayeredTooth({ targetRef, normalRef }: LayeredToothProps) {
 
   const setDrilling = useSimStore((s) => s.setDrilling);
   const updateRaycastMetrics = useSimStore((s) => s.updateRaycastMetrics);
-  const erodeCaries = useSimStore((s) => s.erodeCaries);
+  const setCariesProgress = useSimStore((s) => s.setCariesProgress);
   const applySuction = useSimStore((s) => s.applySuction);
+  const applyProphyPolish = useSimStore((s) => s.applyProphyPolish);
+  const applyGingivalBarrier = useSimStore((s) => s.applyGingivalBarrier);
+  const applyWhiteningGel = useSimStore((s) => s.applyWhiteningGel);
+  const applyUvLight = useSimStore((s) => s.applyUvLight);
+  const applyEtchBond = useSimStore((s) => s.applyEtchBond);
+  const applyCompositeFill = useSimStore((s) => s.applyCompositeFill);
   const triggerGumTrauma = useSimStore((s) => s.triggerGumTrauma);
   const triggerToothTrauma = useSimStore((s) => s.triggerToothTrauma);
   const addToothBleedSite = useSimStore((s) => s.addToothBleedSite);
@@ -119,11 +133,13 @@ export function LayeredTooth({ targetRef, normalRef }: LayeredToothProps) {
   const logError = useSimStore((s) => s.logError);
 
   const toothGroupRef = useRef<THREE.Group>(null);
+  const enamelMatRef = useRef<THREE.MeshPhysicalMaterial | null>(null);
   const gingivaMeshRef = useRef<THREE.Mesh | null>(null);
   const toothMeshesRef = useRef<THREE.Object3D[]>([]);
   const pusPoolRef = useRef<THREE.Mesh | null>(null);
   const pusPoolBaseYRef = useRef<number>(0.73);
   const cariesMeshesRef = useRef<THREE.Mesh[]>([]);
+  const cariesCentersRef = useRef<Map<string, THREE.Vector3>>(new Map());
   const removedCariesRef = useRef<Set<string>>(new Set());
 
   const lastCursorRef = useRef<THREE.Vector3 | null>(null);
@@ -209,6 +225,7 @@ export function LayeredTooth({ targetRef, normalRef }: LayeredToothProps) {
   const clonedScene = useMemo(() => {
     const root = gltf.scene.clone(true);
     const cariesList: THREE.Mesh[] = [];
+    const cariesCenterMap = new Map<string, THREE.Vector3>();
     const toothMeshes: THREE.Object3D[] = [];
 
     root.traverse((child) => {
@@ -238,7 +255,7 @@ export function LayeredTooth({ targetRef, normalRef }: LayeredToothProps) {
 
       if (child.name === 'Enamel_Layer') {
         applyBiologicalVertexShading(child.geometry, '#faf7ef', '#d9cbb3', '#e7d9bf');
-        child.material = new THREE.MeshPhysicalMaterial({
+        const mat = new THREE.MeshPhysicalMaterial({
           color: new THREE.Color('#ffffff'),
           vertexColors: true,
           roughness: 0.22,
@@ -251,6 +268,8 @@ export function LayeredTooth({ targetRef, normalRef }: LayeredToothProps) {
           ior: 1.55,
           side: THREE.DoubleSide,
         });
+        child.material = mat;
+        enamelMatRef.current = mat;
       } else if (child.name === 'Dentin_Layer') {
         applyBiologicalVertexShading(child.geometry, '#e2c17f', '#cfa85f', '#d5b26b');
         child.material = new THREE.MeshPhysicalMaterial({
@@ -348,22 +367,28 @@ export function LayeredTooth({ targetRef, normalRef }: LayeredToothProps) {
           roughness: 0.88,
           metalness: 0.0,
         });
+        child.geometry.computeBoundingBox();
+        const center = new THREE.Vector3();
+        child.geometry.boundingBox?.getCenter(center);
+        cariesCenterMap.set(child.name, center);
         cariesList.push(child);
       }
     });
 
     cariesMeshesRef.current = cariesList;
+    cariesCentersRef.current = cariesCenterMap;
     toothMeshesRef.current = toothMeshes;
     return root;
   }, [gltf.scene, microTex]);
 
   useEffect(() => {
     removedCariesRef.current.clear();
+    const showCaries = operationType === 'cavity_removal';
     for (const mesh of cariesMeshesRef.current) {
-      mesh.visible = true;
+      mesh.visible = showCaries;
     }
     drillPenetrationMmRef.current = 0;
-  }, [resetCounter]);
+  }, [resetCounter, operationType]);
 
   useEffect(() => {
     const handleGlobalPointerRelease = () => {
@@ -377,6 +402,33 @@ export function LayeredTooth({ targetRef, normalRef }: LayeredToothProps) {
       window.removeEventListener('pointercancel', handleGlobalPointerRelease);
     };
   }, [setDrilling]);
+
+  const erodeCariesAtPoint = (worldPoint: THREE.Vector3, hitMeshName?: string) => {
+    if (operationType !== 'cavity_removal') return;
+    const total = cariesMeshesRef.current.length;
+    if (total === 0) return;
+
+    const grp = toothGroupRef.current;
+    const localPt = grp ? grp.worldToLocal(worldPoint.clone()) : worldPoint.clone();
+    let changed = false;
+
+    for (const mesh of cariesMeshesRef.current) {
+      if (!mesh.visible || removedCariesRef.current.has(mesh.name)) continue;
+      const directHit = hitMeshName !== undefined && mesh.name === hitMeshName;
+      const center = cariesCentersRef.current.get(mesh.name);
+      const nearTip = center !== undefined && localPt.distanceTo(center) <= CARIES_BRUSH_RADIUS;
+      if (directHit || nearTip) {
+        removedCariesRef.current.add(mesh.name);
+        mesh.visible = false;
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      const remaining = total - removedCariesRef.current.size;
+      setCariesProgress(remaining, total);
+    }
+  };
 
   useFrame((state, delta) => {
     if (toothGroupRef.current) {
@@ -417,6 +469,20 @@ export function LayeredTooth({ targetRef, normalRef }: LayeredToothProps) {
       }
     }
 
+    if (enamelMatRef.current) {
+      const w = operationType === 'teeth_whitening' ? whiteningProgressPct / 100 : 1;
+      enamelMatRef.current.color.copy(YELLOW_STAINED_ENAMEL).lerp(NATURAL_WHITE_ENAMEL, w);
+      const targetRough =
+        operationType === 'teeth_whitening'
+          ? 0.36 - (plaqueCleanedPct / 100) * 0.1 - w * 0.1
+          : 0.22;
+      enamelMatRef.current.roughness = THREE.MathUtils.lerp(
+        enamelMatRef.current.roughness,
+        targetRough,
+        Math.min(1, delta * 8),
+      );
+    }
+
     if (!activeTool) return;
 
     if (isDrilling && activeTool === 'syringe' && hoveredLayerRef.current === 'gum') {
@@ -448,6 +514,7 @@ export function LayeredTooth({ targetRef, normalRef }: LayeredToothProps) {
       hoveredLayerRef.current !== 'gum'
     ) {
       tickOperationAnesthesia(delta);
+      erodeCariesAtPoint(targetRef.current);
     }
 
     if (
@@ -572,6 +639,51 @@ export function LayeredTooth({ targetRef, normalRef }: LayeredToothProps) {
         }
       }
     }
+
+    if (
+      isDrilling &&
+      activeTool === 'prophy_polisher' &&
+      hoveredLayerRef.current !== 'none' &&
+      hoveredLayerRef.current !== 'gum'
+    ) {
+      tickOperationAnesthesia(delta * 0.65);
+      applyProphyPolish(delta);
+    }
+
+    if (isDrilling && activeTool === 'gingival_barrier' && hoveredLayerRef.current !== 'none') {
+      tickOperationAnesthesia(delta * 0.45);
+      applyGingivalBarrier();
+    }
+
+    if (isDrilling && activeTool === 'whitening_gel' && hoveredLayerRef.current !== 'none') {
+      tickOperationAnesthesia(delta * 0.65);
+      applyWhiteningGel(delta);
+    }
+
+    if (isDrilling && activeTool === 'uv_light' && hoveredLayerRef.current !== 'none') {
+      tickOperationAnesthesia(delta * 0.65);
+      applyUvLight(delta, hoveredLayerRef.current);
+    }
+
+    if (
+      isDrilling &&
+      activeTool === 'etch_bond' &&
+      hoveredLayerRef.current !== 'none' &&
+      hoveredLayerRef.current !== 'gum'
+    ) {
+      tickOperationAnesthesia(delta * 0.65);
+      applyEtchBond(delta);
+    }
+
+    if (
+      isDrilling &&
+      activeTool === 'composite_applicator' &&
+      hoveredLayerRef.current !== 'none' &&
+      hoveredLayerRef.current !== 'gum'
+    ) {
+      tickOperationAnesthesia(delta * 0.65);
+      applyCompositeFill(delta);
+    }
   });
 
   const handleRaycast = (e: ThreeEvent<PointerEvent>, allowErode: boolean) => {
@@ -591,7 +703,7 @@ export function LayeredTooth({ targetRef, normalRef }: LayeredToothProps) {
 
     const frontDist = visibleHits[0].distance;
     const cariesHit = visibleHits.find(
-      (hit) => hit.object.name.startsWith('Caries_') && hit.distance - frontDist < 0.22,
+      (hit) => hit.object.name.startsWith('Caries_') && hit.distance - frontDist < 0.65,
     );
     const nonFluidHit = visibleHits.find(
       (hit) => hit.object.name !== 'Blood_Pool' && hit.object.name !== 'Pus_Pool',
@@ -628,17 +740,17 @@ export function LayeredTooth({ targetRef, normalRef }: LayeredToothProps) {
 
     if (
       allowErode &&
-      baseLayer === 'caries' &&
-      (activeTool === 'diamond_bur' || activeTool === 'excavator') &&
-      !removedCariesRef.current.has(primaryHit.object.name)
+      operationType === 'cavity_removal' &&
+      hoveredLayerRef.current !== 'none' &&
+      hoveredLayerRef.current !== 'gum' &&
+      (activeTool === 'diamond_bur' || activeTool === 'excavator')
     ) {
-      removedCariesRef.current.add(primaryHit.object.name);
-      primaryHit.object.visible = false;
-      erodeCaries(100 / TOTAL_CARIES_NODULES);
+      erodeCariesAtPoint(point, baseLayer === 'caries' ? primaryHit.object.name : undefined);
     }
   };
 
   const handlePointerDown = (e: ThreeEvent<PointerEvent>) => {
+    simAudio.unlock();
     if (!activeTool) return;
     if (e.button !== 0) return;
 
@@ -684,6 +796,36 @@ export function LayeredTooth({ targetRef, normalRef }: LayeredToothProps) {
         lastToothBleedSampleRef.current = localData.ptVec.clone();
         triggerToothTrauma(0.22, activeTool, localData.pt, localData.norm, dripPts);
       }
+    } else if (
+      activeTool === 'prophy_polisher' &&
+      hoveredLayerRef.current !== 'none' &&
+      hoveredLayerRef.current !== 'gum'
+    ) {
+      tickOperationAnesthesia(0.01);
+      applyProphyPolish(0.02);
+    } else if (activeTool === 'gingival_barrier' && hoveredLayerRef.current !== 'none') {
+      tickOperationAnesthesia(0.01);
+      applyGingivalBarrier();
+    } else if (activeTool === 'whitening_gel' && hoveredLayerRef.current !== 'none') {
+      tickOperationAnesthesia(0.01);
+      applyWhiteningGel(0.02);
+    } else if (activeTool === 'uv_light' && hoveredLayerRef.current !== 'none') {
+      tickOperationAnesthesia(0.01);
+      applyUvLight(0.02, hoveredLayerRef.current);
+    } else if (
+      activeTool === 'etch_bond' &&
+      hoveredLayerRef.current !== 'none' &&
+      hoveredLayerRef.current !== 'gum'
+    ) {
+      tickOperationAnesthesia(0.01);
+      applyEtchBond(0.02);
+    } else if (
+      activeTool === 'composite_applicator' &&
+      hoveredLayerRef.current !== 'none' &&
+      hoveredLayerRef.current !== 'gum'
+    ) {
+      tickOperationAnesthesia(0.01);
+      applyCompositeFill(0.02);
     }
   };
 
@@ -722,6 +864,7 @@ export function LayeredTooth({ targetRef, normalRef }: LayeredToothProps) {
       />
 
       <RealisticBleedEffects />
+      <OperationVisuals />
 
       {/* 3D Crimson Error Markers */}
       {errorMarkers.map((marker) => (

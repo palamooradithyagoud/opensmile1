@@ -70,7 +70,15 @@ export function ParticleEffects({ targetRef }: ParticleEffectsProps) {
       (activeTool === 'diamond_bur' || activeTool === 'excavator') &&
       hoveredLayer !== 'none' &&
       hoveredLayer !== 'gum';
-    const emitting = isSuctioning || isCutting || isInjecting || isGumTrauma;
+    const isOpToolActive =
+      isDrilling &&
+      hoveredLayer !== 'none' &&
+      hoveredLayer !== 'gum' &&
+      (activeTool === 'prophy_polisher' ||
+        activeTool === 'whitening_gel' ||
+        activeTool === 'etch_bond' ||
+        activeTool === 'composite_applicator');
+    const emitting = isSuctioning || isCutting || isInjecting || isGumTrauma || isOpToolActive;
 
     const hasBloodToSuck =
       hoveredLayer === 'gum' ? gumBleedingOpacity > 0.05 : bleedingOpacity > 0.05 || gumBleedingOpacity > 0.08;
@@ -80,9 +88,17 @@ export function ParticleEffects({ targetRef }: ParticleEffectsProps) {
         )
       : isGumTrauma
         ? new THREE.Color('#b91c1c')
-        : isCutting && (bleedingOpacity > 0.08 || hoveredLayer === 'pulp' || hoveredLayer === 'nerve')
-          ? new THREE.Color('#dc2626')
-          : getLayerColor(hoveredLayer, pusOpacity > 0.08);
+        : activeTool === 'prophy_polisher'
+          ? new THREE.Color('#fde68a')
+          : activeTool === 'whitening_gel'
+            ? new THREE.Color('#67e8f9')
+            : activeTool === 'etch_bond'
+              ? new THREE.Color('#38bdf8')
+              : activeTool === 'composite_applicator'
+                ? new THREE.Color('#faf6ec')
+                : isCutting && (bleedingOpacity > 0.08 || hoveredLayer === 'pulp' || hoveredLayer === 'nerve')
+                  ? new THREE.Color('#dc2626')
+                  : getLayerColor(hoveredLayer, pusOpacity > 0.08);
     mat.color.lerp(targetColor, Math.min(1, delta * 14));
     mat.opacity = emitting ? 0.88 : Math.max(0, mat.opacity - delta * 3);
 

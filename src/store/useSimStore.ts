@@ -1,6 +1,33 @@
 import { create } from 'zustand';
 
-export type DentalTool = 'diamond_bur' | 'excavator' | 'suction' | 'syringe';
+export type OperationType = 'cavity_removal' | 'teeth_whitening' | 'cavity_filling';
+
+export type DentalTool =
+  | 'diamond_bur'
+  | 'excavator'
+  | 'suction'
+  | 'syringe'
+  | 'prophy_polisher'
+  | 'gingival_barrier'
+  | 'whitening_gel'
+  | 'uv_light'
+  | 'etch_bond'
+  | 'composite_applicator';
+
+export interface OperationResultSummary {
+  operation: OperationType;
+  totalScore: number;
+  grade: 'A+' | 'A' | 'B' | 'C' | 'Needs Review';
+  anesthesiaScore: number;
+  anesthesiaLabel: string;
+  procedureScore: number;
+  procedureLabel: string;
+  bleedingPenalty: number;
+  bleedingLabel: string;
+  errorPenalty: number;
+  errorCount: number;
+  summaryNote: string;
+}
 export type ToothLayer =
   | 'none'
   | 'gum'
@@ -60,6 +87,7 @@ export interface SimErrorLog {
 }
 
 export interface SimState {
+  operationType: OperationType;
   activeTool: DentalTool | null;
   isDrilling: boolean;
   currentDepthMm: number;
@@ -67,6 +95,8 @@ export interface SimState {
   tremorIndex: number;
   bleedingOpacity: number;
   gumBleedingOpacity: number;
+  peakToothBleedPct: number;
+  peakGumBleedPct: number;
   pusOpacity: number;
   hasPusAbscess: boolean;
   isFlinching: boolean;
@@ -77,11 +107,14 @@ export interface SimState {
   gumBleedSites: BleedSite[];
   resetCounter: number;
 
-  // Anesthesia workflow state
+  // Anesthesia workflow & audit state
   hasAnesthesiaBottle: boolean;
+  isDrawingAnesthesia: boolean;
   bottleRemainingMl: number;
   syringeDoseMl: number;
   administeredDoseMl: number;
+  maxAnesthesiaDoseMl: number;
+  didOperatePrematurely: boolean;
   patientStatus: PatientStatus;
   anesthesiaNotice: string | null;
   operationDrillSec: number;
@@ -90,14 +123,40 @@ export interface SimState {
   anesthesiaDurationTotalSec: number;
   hasAnesthesiaOnsetCompleted: boolean;
 
+  // Op 2: Teeth whitening state
+  plaqueCleanedPct: number;
+  gumBarrierApplied: boolean;
+  whiteningGelPct: number;
+  whiteningProgressPct: number;
+
+  // Op 3: Cavity filling state
+  bondPrepPct: number;
+  fillPct: number;
+  curePct: number;
+
+  // Completion & grading state
+  operationCompleted: boolean;
+  operationResult: OperationResultSummary | null;
+
+  setOperationType: (op: OperationType) => void;
   setTool: (tool: DentalTool | null) => void;
   setActiveTool: (tool: DentalTool | null) => void;
   toggleTool: (tool: DentalTool) => void;
   toggleAnesthesiaBottle: () => void;
   setDrilling: (drilling: boolean) => void;
+  setDrawingAnesthesia: (drawing: boolean) => void;
   updateRaycastMetrics: (depthMm: number, layer: ToothLayer, cursorDelta: number) => void;
   erodeCaries: (pctRemoved: number) => void;
+  setCariesProgress: (remainingCount: number, totalCount: number) => void;
   applySuction: (deltaSec: number, area?: 'tooth' | 'gum') => void;
+  applyProphyPolish: (deltaSec: number) => void;
+  applyGingivalBarrier: () => void;
+  applyWhiteningGel: (deltaSec: number) => void;
+  applyUvLight: (deltaSec: number, targetLayer: ToothLayer) => void;
+  applyEtchBond: (deltaSec: number) => void;
+  applyCompositeFill: (deltaSec: number) => void;
+  completeOperation: () => void;
+  dismissOperationResult: () => void;
   triggerGumTrauma: (
     deltaSec: number,
     tool: 'diamond_bur' | 'excavator',
@@ -138,8 +197,132 @@ export interface SimState {
 
 let flinchTimeoutId: ReturnType<typeof setTimeout> | null = null;
 let anesthesiaIntervalId: ReturnType<typeof setInterval> | null = null;
+let completionTimeoutId: ReturnType<typeof setTimeout> | null = null;
 let lastPrematurePainLogTime = 0;
 let lastGumTraumaLogTime = 0;
+let lastWorkflowWarnTime = 0;
+
+function stopCompletionTimeout() {
+  if (completionTimeoutId) {
+    clearTimeout(completionTimeoutId);
+    completionTimeoutId = null;
+  }
+}
+
+function scheduleCompletionResult() {
+  if (completionTimeoutId) return;
+  completionTimeoutId = setTimeout(() => {
+    completionTimeoutId = null;
+    const s = useSimStore.getState();
+    if (!s.operationCompleted) {
+      s.completeOperation();
+    }
+  }, 650);
+}
+
+function evaluateOperationResult(state: SimState): OperationResultSummary {
+  const dose = Math.max(state.maxAnesthesiaDoseMl, state.administeredDoseMl);
+  let anesthesiaScore = 0;
+  let anesthesiaLabel = '';
+
+  if (state.patientStatus === 'coma' || dose > MAX_SAFE_DOSE_ML) {
+    anesthesiaScore = 0;
+    anesthesiaLabel = `Critical Overdose (${dose.toFixed(2)} mL > ${MAX_SAFE_DOSE_ML.toFixed(1)} mL) — Patient Coma`;
+  } else if (dose <= 0.01) {
+    anesthesiaScore = 0;
+    anesthesiaLabel = 'No anesthesia given before procedure';
+  } else if (dose < MIN_SAFE_DOSE_ML) {
+    anesthesiaScore = 12;
+    anesthesiaLabel = `Under-dosed (${dose.toFixed(2)} mL < ${MIN_SAFE_DOSE_ML.toFixed(1)} mL) — patient felt pain`;
+  } else if (state.didOperatePrematurely) {
+    anesthesiaScore = 22;
+    anesthesiaLabel = `Safe dose (${dose.toFixed(2)} mL), but began operating before 02:00 onset ended`;
+  } else {
+    anesthesiaScore = 35;
+    anesthesiaLabel = `Optimal dosage (${dose.toFixed(2)} mL) & waited for full numbness`;
+  }
+
+  let procedureScore = 0;
+  let procedureLabel = '';
+  if (state.operationType === 'cavity_removal') {
+    const cleaned = Math.max(0, Math.min(100, 100 - state.cariesRemainingPct));
+    procedureScore = Math.round((cleaned / 100) * 35);
+    procedureLabel = `Caries Removed: ${cleaned.toFixed(0)}%`;
+  } else if (state.operationType === 'teeth_whitening') {
+    const polishPts = (state.plaqueCleanedPct / 100) * 7;
+    const barrierPts = state.gumBarrierApplied ? 6 : 0;
+    const gelPts = (state.whiteningGelPct / 100) * 7;
+    const whitePts = (state.whiteningProgressPct / 100) * 15;
+    procedureScore = Math.round(polishPts + barrierPts + gelPts + whitePts);
+    procedureLabel = `Whitening Achieved: ${Math.round(state.whiteningProgressPct)}%`;
+  } else {
+    const bondPts = (state.bondPrepPct / 100) * 10;
+    const fillPts = (state.fillPct / 100) * 13;
+    const curePts = (state.curePct / 100) * 12;
+    procedureScore = Math.round(bondPts + fillPts + curePts);
+    procedureLabel = `Fill: ${Math.round(state.fillPct)}% · Cured: ${Math.round(state.curePct)}%`;
+  }
+
+  const peakBleed = Math.max(state.peakToothBleedPct, state.peakGumBleedPct);
+  const currentBleed = Math.max(state.bleedingOpacity, state.gumBleedingOpacity) * 100;
+  let bleedingPenalty = 0;
+  let bleedingLabel = 'No bleeding occurred (+0 penalty)';
+
+  if (peakBleed > 2) {
+    if (currentBleed <= 5) {
+      bleedingPenalty = -Math.min(15, Math.max(3, Math.round(peakBleed * 0.14)));
+      bleedingLabel = `Peak bleeding ${Math.round(peakBleed)}% (cleared with Suction)`;
+    } else {
+      bleedingPenalty = -Math.min(25, Math.max(8, Math.round(peakBleed * 0.2) + 5));
+      bleedingLabel = `Active bleeding ${Math.round(currentBleed)}% left unmanaged (Peak ${Math.round(peakBleed)}%)`;
+    }
+  }
+
+  const rawErrorPenalty = state.errorLogs.reduce(
+    (sum, log) => sum + (log.severity === 'critical' ? 10 : 5),
+    0,
+  );
+  const errorPenalty = -Math.min(30, rawErrorPenalty);
+
+  const rawTotal = anesthesiaScore + procedureScore + 30 + bleedingPenalty + errorPenalty;
+  const totalScore =
+    state.patientStatus === 'coma' ? Math.min(25, Math.max(0, rawTotal)) : Math.max(0, Math.min(100, rawTotal));
+
+  const grade: OperationResultSummary['grade'] =
+    totalScore >= 92
+      ? 'A+'
+      : totalScore >= 80
+        ? 'A'
+        : totalScore >= 65
+          ? 'B'
+          : totalScore >= 50
+            ? 'C'
+            : 'Needs Review';
+
+  const summaryNote =
+    state.patientStatus === 'coma'
+      ? 'Patient suffered anesthesia overdose. Strictly stay within 1.20–2.20 mL.'
+      : totalScore >= 90
+        ? 'Outstanding surgical control, accurate anesthesia dosing, and minimal trauma!'
+        : totalScore >= 70
+          ? 'Solid procedure. Monitor bleeding control, pre-op steps, and error avoidance for an A+.'
+          : 'Needs clinical improvement: verify full anesthesia & pre-op setup before operating.';
+
+  return {
+    operation: state.operationType,
+    totalScore,
+    grade,
+    anesthesiaScore,
+    anesthesiaLabel,
+    procedureScore,
+    procedureLabel,
+    bleedingPenalty,
+    bleedingLabel,
+    errorPenalty,
+    errorCount: state.errorLogs.length,
+    summaryNote,
+  };
+}
 
 function upsertBleedSite(
   sites: BleedSite[],
@@ -267,6 +450,7 @@ function evaluatePatientStatus(doseMl: number): PatientStatus {
 }
 
 export const useSimStore = create<SimState>((set) => ({
+  operationType: 'cavity_removal',
   activeTool: null,
   isDrilling: false,
   currentDepthMm: 0,
@@ -274,6 +458,8 @@ export const useSimStore = create<SimState>((set) => ({
   tremorIndex: 0,
   bleedingOpacity: 0,
   gumBleedingOpacity: 0,
+  peakToothBleedPct: 0,
+  peakGumBleedPct: 0,
   pusOpacity: 0,
   hasPusAbscess: false,
   isFlinching: false,
@@ -285,9 +471,12 @@ export const useSimStore = create<SimState>((set) => ({
   resetCounter: 0,
 
   hasAnesthesiaBottle: false,
+  isDrawingAnesthesia: false,
   bottleRemainingMl: 10.0,
   syringeDoseMl: 0.0,
   administeredDoseMl: 0.0,
+  maxAnesthesiaDoseMl: 0.0,
+  didOperatePrematurely: false,
   patientStatus: 'awake',
   anesthesiaNotice: null,
   operationDrillSec: 0,
@@ -296,10 +485,86 @@ export const useSimStore = create<SimState>((set) => ({
   anesthesiaDurationTotalSec: 0,
   hasAnesthesiaOnsetCompleted: false,
 
+  plaqueCleanedPct: 0,
+  gumBarrierApplied: false,
+  whiteningGelPct: 0,
+  whiteningProgressPct: 0,
+
+  bondPrepPct: 0,
+  fillPct: 0,
+  curePct: 0,
+
+  operationCompleted: false,
+  operationResult: null,
+
+  setOperationType: (op) => {
+    if (flinchTimeoutId) {
+      clearTimeout(flinchTimeoutId);
+      flinchTimeoutId = null;
+    }
+    stopAnesthesiaInterval();
+    stopCompletionTimeout();
+    lastPrematurePainLogTime = 0;
+    lastGumTraumaLogTime = 0;
+    lastWorkflowWarnTime = 0;
+    const noticeByOp: Record<OperationType, string> = {
+      cavity_removal:
+        'Op 1: Administer 1.20–2.20 mL anesthesia, wait 02:00 onset, then excavate all caries.',
+      teeth_whitening:
+        'Op 2: Anesthetize gum, polish yellow plaque (Prophy), apply Gingival Barrier, brush Gel & cure with UV Light.',
+      cavity_filling:
+        'Op 3: Anesthetize & ensure dry cavity (Suction if bleeding), Etch & Bond, pack Composite Fill, then cure with LED Light.',
+    };
+    set((state) => ({
+      operationType: op,
+      activeTool: null,
+      isDrilling: false,
+      isDrawingAnesthesia: false,
+      currentDepthMm: 0,
+      hoveredLayer: 'none',
+      tremorIndex: 0,
+      bleedingOpacity: 0,
+      gumBleedingOpacity: 0,
+      peakToothBleedPct: 0,
+      peakGumBleedPct: 0,
+      pusOpacity: 0,
+      hasPusAbscess: false,
+      isFlinching: false,
+      cariesRemainingPct: op === 'cavity_removal' ? 100 : 0,
+      errorMarkers: [],
+      errorLogs: [],
+      toothBleedSites: [],
+      gumBleedSites: [],
+      bottleRemainingMl: 10.0,
+      syringeDoseMl: 0.0,
+      administeredDoseMl: 0.0,
+      maxAnesthesiaDoseMl: 0.0,
+      didOperatePrematurely: false,
+      patientStatus: 'awake',
+      anesthesiaNotice: noticeByOp[op],
+      operationDrillSec: 0,
+      anesthesiaOnsetRemainingSec: 0,
+      anesthesiaDurationRemainingSec: 0,
+      anesthesiaDurationTotalSec: 0,
+      hasAnesthesiaOnsetCompleted: false,
+      plaqueCleanedPct: 0,
+      gumBarrierApplied: false,
+      whiteningGelPct: 0,
+      whiteningProgressPct: 0,
+      bondPrepPct: 0,
+      fillPct: 0,
+      curePct: 0,
+      operationCompleted: false,
+      operationResult: null,
+      resetCounter: state.resetCounter + 1,
+    }));
+  },
+
   setTool: (tool) =>
     set((state) => ({
       activeTool: tool === null ? null : state.activeTool === tool ? null : tool,
       isDrilling: false,
+      isDrawingAnesthesia: false,
       anesthesiaNotice:
         tool === 'syringe' && !state.hasAnesthesiaBottle && state.syringeDoseMl <= 0.01
           ? 'Take the Anesthesia Bottle first to fill the syringe.'
@@ -310,6 +575,7 @@ export const useSimStore = create<SimState>((set) => ({
     set((state) => ({
       activeTool: tool === null ? null : state.activeTool === tool ? null : tool,
       isDrilling: false,
+      isDrawingAnesthesia: false,
       anesthesiaNotice:
         tool === 'syringe' && !state.hasAnesthesiaBottle && state.syringeDoseMl <= 0.01
           ? 'Take the Anesthesia Bottle first to fill the syringe.'
@@ -322,6 +588,7 @@ export const useSimStore = create<SimState>((set) => ({
       return {
         activeTool: nextTool,
         isDrilling: false,
+        isDrawingAnesthesia: false,
         anesthesiaNotice:
           nextTool === 'syringe' && !state.hasAnesthesiaBottle && state.syringeDoseMl <= 0.01
             ? 'Take the Anesthesia Bottle first to fill the syringe.'
@@ -332,12 +599,15 @@ export const useSimStore = create<SimState>((set) => ({
   toggleAnesthesiaBottle: () =>
     set((state) => ({
       hasAnesthesiaBottle: !state.hasAnesthesiaBottle,
+      isDrawingAnesthesia: false,
       anesthesiaNotice: !state.hasAnesthesiaBottle
         ? 'Anesthesia Bottle placed — select Syringe and hold on bottle cap to draw.'
         : null,
     })),
 
   setDrilling: (drilling) => set({ isDrilling: drilling }),
+
+  setDrawingAnesthesia: (drawing) => set({ isDrawingAnesthesia: drawing }),
 
   updateRaycastMetrics: (depthMm, layer, cursorDelta) =>
     set((state) => {
@@ -352,9 +622,33 @@ export const useSimStore = create<SimState>((set) => ({
     }),
 
   erodeCaries: (pctRemoved) =>
-    set((state) => ({
-      cariesRemainingPct: Math.max(0, Number((state.cariesRemainingPct - pctRemoved).toFixed(1))),
-    })),
+    set((state) => {
+      if (state.operationType !== 'cavity_removal') return {};
+      const nextPct = Math.max(0, Number((state.cariesRemainingPct - pctRemoved).toFixed(1)));
+      if (nextPct <= 0.1 && !state.operationCompleted) {
+        scheduleCompletionResult();
+      }
+      return { cariesRemainingPct: nextPct <= 0.1 ? 0 : nextPct };
+    }),
+
+  setCariesProgress: (remainingCount, totalCount) =>
+    set((state) => {
+      if (state.operationType !== 'cavity_removal' || totalCount <= 0) return {};
+      const nextPct =
+        remainingCount <= 0
+          ? 0
+          : Math.max(0, Number(((remainingCount / totalCount) * 100).toFixed(1)));
+      if (nextPct <= 0.1 && !state.operationCompleted) {
+        scheduleCompletionResult();
+      }
+      return {
+        cariesRemainingPct: nextPct <= 0.1 ? 0 : nextPct,
+        anesthesiaNotice:
+          nextPct <= 0.1
+            ? 'All caries excavated (0%)! Generating your clinical evaluation score...'
+            : state.anesthesiaNotice,
+      };
+    }),
 
   applySuction: (deltaSec, area) =>
     set((state) => {
@@ -402,7 +696,7 @@ export const useSimStore = create<SimState>((set) => ({
 
       const isNumb =
         state.patientStatus === 'anesthetized' && state.anesthesiaOnsetRemainingSec <= 0;
-      const shouldFlinch = state.patientStatus !== 'coma' && !isNumb;
+      const shouldFlinch = state.patientStatus !== 'coma';
       if (shouldFlinch) {
         scheduleFlinchReset();
       }
@@ -427,14 +721,15 @@ export const useSimStore = create<SimState>((set) => ({
 
       return {
         gumBleedingOpacity: nextGumOpacity,
+        peakGumBleedPct: Math.max(state.peakGumBleedPct, nextGumOpacity * 100),
         gumBleedSites: nextSites,
         isFlinching: shouldFlinch ? true : state.isFlinching,
         anesthesiaNotice:
           state.patientStatus === 'coma'
             ? state.anesthesiaNotice
-            : shouldFlinch
+            : !isNumb
               ? 'Gingival laceration & pain! Keep tool off the gum and use Suction.'
-              : 'Gingival bleeding! Keep tool off the pink gum and apply Suction to clear blood.',
+              : 'Gingival laceration! Soft-tissue reflex flinch & bleeding — use Suction.',
         errorLogs: nextLogs,
       };
     }),
@@ -458,9 +753,246 @@ export const useSimStore = create<SimState>((set) => ({
       );
       return {
         bleedingOpacity: nextBleed,
+        peakToothBleedPct: Math.max(state.peakToothBleedPct, nextBleed * 100),
         toothBleedSites: nextSites,
       };
     }),
+
+  applyProphyPolish: (deltaSec) =>
+    set((state) => {
+      if (state.operationType !== 'teeth_whitening') return {};
+      const next = Math.min(100, Number((state.plaqueCleanedPct + deltaSec * 42).toFixed(1)));
+      return {
+        plaqueCleanedPct: next,
+        anesthesiaNotice:
+          next >= 100
+            ? 'Enamel polished cleanly — next apply Gingival Barrier along the pink gumline.'
+            : `Polishing yellow plaque off enamel (${Math.round(next)}%)...`,
+      };
+    }),
+
+  applyGingivalBarrier: () =>
+    set((state) => {
+      if (state.operationType !== 'teeth_whitening' || state.gumBarrierApplied) return {};
+      return {
+        gumBarrierApplied: true,
+        anesthesiaNotice:
+          'Gingival Barrier placed along gum margin! Brush Whitening Gel onto the yellow enamel.',
+      };
+    }),
+
+  applyWhiteningGel: (deltaSec) =>
+    set((state) => {
+      if (state.operationType !== 'teeth_whitening') return {};
+      if (!state.gumBarrierApplied) {
+        const now = Date.now();
+        scheduleFlinchReset();
+        const nextGumBleed = Math.min(
+          1,
+          Number((state.gumBleedingOpacity + deltaSec * 0.42).toFixed(3)),
+        );
+        let nextLogs = state.errorLogs;
+        if (now - lastWorkflowWarnTime > 2500) {
+          lastWorkflowWarnTime = now;
+          nextLogs = [
+            ...state.errorLogs,
+            {
+              id: `CHEMICAL_BURN-${now}`,
+              code: 'CHEMICAL_BURN',
+              message: 'Peroxide whitening gel burned unprotected pink gum — apply Gingival Barrier first!',
+              penalty: 15,
+              severity: 'warn',
+              timestamp: now,
+            },
+          ];
+        }
+        return {
+          gumBleedingOpacity: nextGumBleed,
+          peakGumBleedPct: Math.max(state.peakGumBleedPct, nextGumBleed * 100),
+          isFlinching: true,
+          anesthesiaNotice:
+            'CHEMICAL BURN! Protect the gum with Gingival Barrier before applying Whitening Gel!',
+          errorLogs: nextLogs,
+        };
+      }
+
+      if (state.plaqueCleanedPct < 55) {
+        return {
+          anesthesiaNotice: 'Polish yellow plaque first using Prophy Polisher for even bleaching!',
+        };
+      }
+
+      const next = Math.min(100, Number((state.whiteningGelPct + deltaSec * 46).toFixed(1)));
+      return {
+        whiteningGelPct: next,
+        anesthesiaNotice:
+          next >= 100
+            ? 'Whitening Gel coated (100%) — activate with UV Light to turn teeth white!'
+            : `Brushing 35% peroxide Whitening Gel (${Math.round(next)}%)...`,
+      };
+    }),
+
+  applyUvLight: (deltaSec, targetLayer) =>
+    set((state) => {
+      if (state.operationType === 'teeth_whitening') {
+        if (!state.gumBarrierApplied || targetLayer === 'gum') {
+          const now = Date.now();
+          scheduleFlinchReset();
+          const nextGumBleed = Math.min(
+            1,
+            Number((state.gumBleedingOpacity + deltaSec * 0.35).toFixed(3)),
+          );
+          let nextLogs = state.errorLogs;
+          if (now - lastWorkflowWarnTime > 2500) {
+            lastWorkflowWarnTime = now;
+            nextLogs = [
+              ...state.errorLogs,
+              {
+                id: `CHEMICAL_BURN-${now}`,
+                code: 'CHEMICAL_BURN',
+                message: 'UV whitening exposure without Gingival Barrier irritated the gum!',
+                penalty: 15,
+                severity: 'warn',
+                timestamp: now,
+              },
+            ];
+          }
+          return {
+            gumBleedingOpacity: nextGumBleed,
+            peakGumBleedPct: Math.max(state.peakGumBleedPct, nextGumBleed * 100),
+            isFlinching: true,
+            anesthesiaNotice:
+              'Unprotected gum exposed to UV & bleach — apply Gingival Barrier first!',
+            errorLogs: nextLogs,
+          };
+        }
+
+        if (state.whiteningGelPct < 35) {
+          return {
+            anesthesiaNotice: 'Brush Whitening Gel onto the enamel first before using UV Light!',
+          };
+        }
+
+        const next = Math.min(100, Number((state.whiteningProgressPct + deltaSec * 24).toFixed(1)));
+        if (next >= 99.9 && !state.operationCompleted) {
+          scheduleCompletionResult();
+        }
+        return {
+          whiteningProgressPct: next >= 99.9 ? 100 : next,
+          anesthesiaNotice:
+            next >= 99.9
+              ? 'Whitening complete (Shade B1 Pearly White)! Generating your clinical score...'
+              : `Photo-activating peroxide gel (${Math.round(next)}% brightened)...`,
+        };
+      }
+
+      if (state.operationType === 'cavity_filling') {
+        if (state.fillPct < 75) {
+          return {
+            anesthesiaNotice: 'Pack Composite Fill into the prepared cavity before light curing!',
+          };
+        }
+        const nextCure = Math.min(100, Number((state.curePct + deltaSec * 36).toFixed(1)));
+        if (nextCure >= 99.9 && !state.operationCompleted) {
+          scheduleCompletionResult();
+        }
+        return {
+          curePct: nextCure >= 99.9 ? 100 : nextCure,
+          anesthesiaNotice:
+            nextCure >= 99.9
+              ? 'Composite restoration hardened & sealed (100%)! Generating result...'
+              : `Blue LED curing composite resin (${Math.round(nextCure)}%)...`,
+        };
+      }
+
+      return {};
+    }),
+
+  applyEtchBond: (deltaSec) =>
+    set((state) => {
+      if (state.operationType !== 'cavity_filling') return {};
+      if (state.bleedingOpacity > 0.05 || state.gumBleedingOpacity > 0.05 || state.pusOpacity > 0.05) {
+        const now = Date.now();
+        let nextLogs = state.errorLogs;
+        if (now - lastWorkflowWarnTime > 2500) {
+          lastWorkflowWarnTime = now;
+          nextLogs = [
+            ...state.errorLogs,
+            {
+              id: `CONTAMINATED_BOND-${now}`,
+              code: 'CONTAMINATED_BOND',
+              message: 'Attempted bonding inside wet/bleeding cavity — dry with Suction first!',
+              penalty: 10,
+              severity: 'warn',
+              timestamp: now,
+            },
+          ];
+        }
+        return {
+          anesthesiaNotice: 'Cavity contaminated with blood/fluid — dry with Suction before Etchant & Bond!',
+          errorLogs: nextLogs,
+        };
+      }
+
+      const next = Math.min(100, Number((state.bondPrepPct + deltaSec * 44).toFixed(1)));
+      return {
+        bondPrepPct: next,
+        anesthesiaNotice:
+          next >= 100
+            ? 'Etch & Adhesive Bond ready (100%) — now pack Composite Fill into the cavity.'
+            : next >= 55
+              ? `Applying golden adhesive bonding resin (${Math.round(next)}%)...`
+              : `Acid etching enamel cavity walls (${Math.round(next)}%)...`,
+      };
+    }),
+
+  applyCompositeFill: (deltaSec) =>
+    set((state) => {
+      if (state.operationType !== 'cavity_filling') return {};
+      if (state.bondPrepPct < 80) {
+        const now = Date.now();
+        let nextLogs = state.errorLogs;
+        if (now - lastWorkflowWarnTime > 2500) {
+          lastWorkflowWarnTime = now;
+          nextLogs = [
+            ...state.errorLogs,
+            {
+              id: `UNBONDED_FILLING-${now}`,
+              code: 'UNBONDED_FILLING',
+              message: 'Composite packed without prior Etchant & Bond prep!',
+              penalty: 15,
+              severity: 'warn',
+              timestamp: now,
+            },
+          ];
+        }
+        return {
+          anesthesiaNotice: 'Apply Etchant & Bond inside the cavity first so composite adheres!',
+          errorLogs: nextLogs,
+        };
+      }
+
+      const nextFill = Math.min(100, Number((state.fillPct + deltaSec * 36).toFixed(1)));
+      return {
+        fillPct: nextFill,
+        anesthesiaNotice:
+          nextFill >= 100
+            ? 'Composite Fill sculpted cleanly (100%) — use UV Light to cure & harden!'
+            : `Packing sculpted composite resin (${Math.round(nextFill)}%)...`,
+      };
+    }),
+
+  completeOperation: () =>
+    set((state) => {
+      stopCompletionTimeout();
+      const summary = evaluateOperationResult(state);
+      return {
+        operationCompleted: true,
+        operationResult: summary,
+      };
+    }),
+
+  dismissOperationResult: () => set({ operationResult: null }),
 
   drawAnesthesia: (deltaSec) =>
     set((state) => {
@@ -569,6 +1101,7 @@ export const useSimStore = create<SimState>((set) => ({
       return {
         syringeDoseMl: nextSyringe,
         administeredDoseMl: nextAdministered,
+        maxAnesthesiaDoseMl: Math.max(state.maxAnesthesiaDoseMl, nextAdministered),
         patientStatus: nextStatus,
         anesthesiaOnsetRemainingSec: nextOnsetRemaining,
         anesthesiaDurationRemainingSec: nextDurationRemaining,
@@ -607,6 +1140,7 @@ export const useSimStore = create<SimState>((set) => ({
 
         return {
           isFlinching: true,
+          didOperatePrematurely: true,
           anesthesiaNotice: `PAIN! Anesthesia still taking effect (${formatCountdown(state.anesthesiaOnsetRemainingSec)} left) — stop and wait until 00:00!`,
           errorLogs: nextLogs,
         };
@@ -720,11 +1254,14 @@ export const useSimStore = create<SimState>((set) => ({
   },
 
   triggerBleeding: (opacity = 0.85) =>
-    set((state) => ({
-      bleedingOpacity: Math.min(1, Math.max(0, opacity)),
-      toothBleedSites:
-        opacity <= 0.01 ? [] : state.toothBleedSites,
-    })),
+    set((state) => {
+      const clamped = Math.min(1, Math.max(0, opacity));
+      return {
+        bleedingOpacity: clamped,
+        peakToothBleedPct: Math.max(state.peakToothBleedPct, clamped * 100),
+        toothBleedSites: opacity <= 0.01 ? [] : state.toothBleedSites,
+      };
+    }),
 
   triggerPusAbscess: () =>
     set((state) => ({
@@ -743,19 +1280,24 @@ export const useSimStore = create<SimState>((set) => ({
       flinchTimeoutId = null;
     }
     stopAnesthesiaInterval();
+    stopCompletionTimeout();
     lastPrematurePainLogTime = 0;
     lastGumTraumaLogTime = 0;
+    lastWorkflowWarnTime = 0;
     set((state) => ({
       isDrilling: false,
+      isDrawingAnesthesia: false,
       currentDepthMm: 0,
       hoveredLayer: 'none',
       tremorIndex: 0,
       bleedingOpacity: 0,
       gumBleedingOpacity: 0,
+      peakToothBleedPct: 0,
+      peakGumBleedPct: 0,
       pusOpacity: 0,
       hasPusAbscess: false,
       isFlinching: false,
-      cariesRemainingPct: 100,
+      cariesRemainingPct: state.operationType === 'cavity_removal' ? 100 : 0,
       errorMarkers: [],
       errorLogs: [],
       toothBleedSites: [],
@@ -763,6 +1305,8 @@ export const useSimStore = create<SimState>((set) => ({
       bottleRemainingMl: 10.0,
       syringeDoseMl: 0.0,
       administeredDoseMl: 0.0,
+      maxAnesthesiaDoseMl: 0.0,
+      didOperatePrematurely: false,
       patientStatus: 'awake',
       anesthesiaNotice: null,
       operationDrillSec: 0,
@@ -770,6 +1314,15 @@ export const useSimStore = create<SimState>((set) => ({
       anesthesiaDurationRemainingSec: 0,
       anesthesiaDurationTotalSec: 0,
       hasAnesthesiaOnsetCompleted: false,
+      plaqueCleanedPct: 0,
+      gumBarrierApplied: false,
+      whiteningGelPct: 0,
+      whiteningProgressPct: 0,
+      bondPrepPct: 0,
+      fillPct: 0,
+      curePct: 0,
+      operationCompleted: false,
+      operationResult: null,
       resetCounter: state.resetCounter + 1,
     }));
   },
@@ -781,30 +1334,34 @@ export const useSimStore = create<SimState>((set) => ({
       scheduleFlinchReset();
     }
 
-    set((state) => ({
-      isFlinching: severity === 'critical' ? true : state.isFlinching,
-      bleedingOpacity:
+    set((state) => {
+      const nextBleed =
         severity === 'critical'
           ? Math.min(0.95, Number((state.bleedingOpacity + 0.5).toFixed(3)))
-          : state.bleedingOpacity,
-      pusOpacity:
-        severity === 'critical' && state.hasPusAbscess
-          ? Math.min(0.95, Number((state.pusOpacity + 0.45).toFixed(3)))
-          : state.pusOpacity,
-      errorMarkers: position
-        ? [...state.errorMarkers, { id, position, severity }]
-        : state.errorMarkers,
-      errorLogs: [
-        ...state.errorLogs,
-        {
-          id,
-          code,
-          message,
-          penalty,
-          severity,
-          timestamp: Date.now(),
-        },
-      ],
-    }));
+          : state.bleedingOpacity;
+      return {
+        isFlinching: severity === 'critical' ? true : state.isFlinching,
+        bleedingOpacity: nextBleed,
+        peakToothBleedPct: Math.max(state.peakToothBleedPct, nextBleed * 100),
+        pusOpacity:
+          severity === 'critical' && state.hasPusAbscess
+            ? Math.min(0.95, Number((state.pusOpacity + 0.45).toFixed(3)))
+            : state.pusOpacity,
+        errorMarkers: position
+          ? [...state.errorMarkers, { id, position, severity }]
+          : state.errorMarkers,
+        errorLogs: [
+          ...state.errorLogs,
+          {
+            id,
+            code,
+            message,
+            penalty,
+            severity,
+            timestamp: Date.now(),
+          },
+        ],
+      };
+    });
   },
 }));
