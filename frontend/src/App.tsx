@@ -11,6 +11,7 @@ import {
 } from './components/ChapterLearningView';
 import { SimPreview } from './pages/SimPreview';
 import LanyardBadge from './components/ui/LanyardBadge';
+import { ToothNavbar } from './components/ui/ToothNavbar';
 import { FreeCoursesView } from './components/FreeCoursesView';
 
 const HERO_IMAGE = '/hero-tooth.jpg';
@@ -286,51 +287,6 @@ function MaskedCard({
     </div>
   );
 }
-
-function SplashScreen({ onComplete }: { onComplete: () => void }) {
-  const [count, setCount] = useState(0);
-  const [exiting, setExiting] = useState(false);
-
-  useEffect(() => {
-    let current = 0;
-    let exitTimer: ReturnType<typeof setTimeout> | undefined;
-    let completeTimer: ReturnType<typeof setTimeout> | undefined;
-
-    const interval = setInterval(() => {
-      current += 1;
-      setCount(current);
-      if (current >= 100) {
-        clearInterval(interval);
-        exitTimer = setTimeout(() => setExiting(true), 200);
-        completeTimer = setTimeout(() => onComplete(), 900);
-      }
-    }, 20);
-
-    return () => {
-      clearInterval(interval);
-      if (exitTimer) clearTimeout(exitTimer);
-      if (completeTimer) clearTimeout(completeTimer);
-    };
-  }, [onComplete]);
-
-  return (
-    <div
-      className={`fixed inset-0 z-[100] bg-white flex items-end justify-start transition-opacity duration-700 ${exiting ? 'opacity-0 pointer-events-none' : 'opacity-100'
-        }`}
-    >
-      <span className="text-7xl md:text-9xl font-bold tabular-nums p-6 md:p-10 leading-none text-black">
-        {count}
-      </span>
-    </div>
-  );
-}
-
-const portalNavLinks = [
-  { label: 'Home', targetId: 'home' },
-  { label: 'Simulators', targetId: 'simulators' },
-  { label: 'Roadmaps', targetId: 'roadmaps' },
-  { label: 'Free Courses', targetId: 'free-courses' },
-];
 
 type RoadmapColor = 'indigo' | 'pink' | 'red' | 'lime' | 'blue' | 'zinc';
 
@@ -1531,7 +1487,6 @@ function OpenSmilePillNavbar({
   onSelectTab: (label: string) => void;
   onSignOut: () => void;
 }) {
-  const [mobileOpen, setMobileOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
 
   useEffect(() => {
@@ -1549,118 +1504,18 @@ function OpenSmilePillNavbar({
 
   const handleLinkClick = (label: string) => {
     onSelectTab(label);
-    setMobileOpen(false);
     setProfileOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   return (
     <>
-      <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 w-[94%] lg:w-fit max-w-[96%]">
-        <header className="flex items-center justify-between lg:justify-start gap-4 md:gap-5 px-5 md:px-6 py-2.5 rounded-full bg-[#161618] border border-[#2a2a2e] shadow-[0_12px_36px_rgba(0,0,0,0.45)] text-white">
-          <a
-            href="#home"
-            onClick={(e) => {
-              e.preventDefault();
-              onSignOut();
-            }}
-            className="flex items-center text-white shrink-0"
-          >
-            <span className="text-sm md:text-base font-bold tracking-tight whitespace-nowrap">
-              OpenSmile
-            </span>
-          </a>
-
-          <span className="hidden lg:block h-5 w-px bg-white/15" />
-
-          <nav className="hidden lg:flex items-center gap-6" aria-label="OpenSmile portal navigation">
-            {portalNavLinks.map((item) => (
-              <a
-                key={item.label}
-                href={`#${item.targetId}`}
-                onClick={(e) => {
-                  e.preventDefault();
-                  handleLinkClick(item.label);
-                }}
-                className={`text-sm font-medium transition-colors whitespace-nowrap ${activeTab === item.label
-                  ? 'text-white'
-                  : 'text-neutral-400 hover:text-white'
-                  }`}
-              >
-                {item.label}
-              </a>
-            ))}
-          </nav>
-
-          <span className="hidden lg:block h-5 w-px bg-white/15" />
-
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                setMobileOpen(false);
-                setProfileOpen(true);
-              }}
-              aria-label="Open profile badge"
-              className={`w-8 h-8 rounded-full border flex items-center justify-center transition-colors ${
-                profileOpen
-                  ? 'bg-[#3b82f6] border-[#3b82f6] text-black'
-                  : 'bg-[#202024] border-[#303036] text-white hover:bg-[#2a2a30] active:bg-[#3b82f6] active:border-[#3b82f6] active:text-black'
-              }`}
-            >
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" />
-                <circle cx="12" cy="7" r="4" />
-              </svg>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setMobileOpen((prev) => !prev)}
-              className="lg:hidden w-8 h-8 flex items-center justify-center rounded-full hover:bg-white/10 text-white"
-              aria-label="Toggle portal menu"
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                {mobileOpen ? (
-                  <path d="M18 6 6 18M6 6l12 12" />
-                ) : (
-                  <path d="M4 7h16M4 12h16M4 17h16" />
-                )}
-              </svg>
-            </button>
-          </div>
-        </header>
-
-        {mobileOpen && (
-          <div className="lg:hidden mt-2 rounded-2xl bg-[#161618] border border-[#2a2a2e] shadow-2xl p-3 flex flex-col gap-1">
-            {portalNavLinks.map((item) => (
-              <a
-                key={item.label}
-                href={`#${item.targetId}`}
-                onClick={(e) => {
-                  e.preventDefault();
-                  handleLinkClick(item.label);
-                }}
-                className={`px-4 py-2.5 rounded-xl text-sm font-medium transition-colors ${activeTab === item.label
-                  ? 'bg-white/10 text-white'
-                  : 'text-neutral-300 hover:bg-white/5 hover:text-white'
-                  }`}
-              >
-                {item.label}
-              </a>
-            ))}
-          </div>
-        )}
-      </div>
+      <ToothNavbar
+        activeTab={activeTab}
+        profileOpen={profileOpen}
+        onSelectTab={handleLinkClick}
+        onOpenProfile={() => setProfileOpen(true)}
+      />
 
       {/* Interactive OpenSmile Lanyard Badge Profile Modal */}
       {profileOpen && (
@@ -2721,19 +2576,27 @@ function LandingPage({ onLogin }: { onLogin: () => void }) {
 }
 
 export function App() {
-  const [showSplash, setShowSplash] = useState(true);
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [portalTab, setPortalTab] = useState('Home');
   const [lastPortalTab, setLastPortalTab] = useState('Home');
   const [roadmapResetKey, setRoadmapResetKey] = useState(0);
   const [hidePortalNavbar, setHidePortalNavbar] = useState(false);
-  const handleSplashComplete = useCallback(() => setShowSplash(false), []);
 
   return (
     <>
-      {showSplash && <SplashScreen onComplete={handleSplashComplete} />}
       {isLoggedIn ? (
-        <div className={portalTab === 'Simulators' ? 'min-h-screen bg-[#18181b]' : 'min-h-screen bg-white'}>
+        <div
+          className={portalTab === 'Simulators' ? 'min-h-screen bg-[#18181b]' : 'min-h-screen'}
+          style={
+            portalTab === 'Simulators'
+              ? undefined
+              : {
+                  backgroundColor: '#fafafa',
+                  backgroundImage: 'radial-gradient(#d4d4d8 1px, transparent 1px)',
+                  backgroundSize: '20px 20px',
+                }
+          }
+        >
           {!hidePortalNavbar && portalTab !== 'Simulators' && (
             <OpenSmilePillNavbar
               activeTab={portalTab}
