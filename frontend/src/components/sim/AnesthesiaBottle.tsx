@@ -17,6 +17,7 @@ export function AnesthesiaBottle({ targetRef, normalRef }: AnesthesiaBottleProps
   const syringeDoseMl = useSimStore((s) => s.syringeDoseMl);
   const drawAnesthesia = useSimStore((s) => s.drawAnesthesia);
   const setDrilling = useSimStore((s) => s.setDrilling);
+  const setDrawingAnesthesia = useSimStore((s) => s.setDrawingAnesthesia);
   const updateRaycastMetrics = useSimStore((s) => s.updateRaycastMetrics);
   const setAnesthesiaNotice = useSimStore((s) => s.setAnesthesiaNotice);
 
@@ -27,6 +28,7 @@ export function AnesthesiaBottle({ targetRef, normalRef }: AnesthesiaBottleProps
     const release = () => {
       setIsDrawing(false);
       setDrilling(false);
+      setDrawingAnesthesia(false);
     };
     window.addEventListener('pointerup', release);
     window.addEventListener('pointercancel', release);
@@ -34,7 +36,7 @@ export function AnesthesiaBottle({ targetRef, normalRef }: AnesthesiaBottleProps
       window.removeEventListener('pointerup', release);
       window.removeEventListener('pointercancel', release);
     };
-  }, [setDrilling]);
+  }, [setDrilling, setDrawingAnesthesia]);
 
   useFrame((state, delta) => {
     if (!hasAnesthesiaBottle) return;
@@ -74,11 +76,13 @@ export function AnesthesiaBottle({ targetRef, normalRef }: AnesthesiaBottleProps
 
     setIsDrawing(true);
     setDrilling(true);
+    setDrawingAnesthesia(true);
   };
 
   const handlePointerUp = () => {
     setIsDrawing(false);
     setDrilling(false);
+    setDrawingAnesthesia(false);
   };
 
   return (
