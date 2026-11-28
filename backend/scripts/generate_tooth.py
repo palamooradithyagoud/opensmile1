@@ -314,8 +314,8 @@ def build_caries_nodules(
 
 
 def main() -> None:
-    root_dir = Path(__file__).resolve().parent.parent
-    out_path = root_dir / "public" / "models" / "molar_case1.glb"
+    root_dir = Path(__file__).resolve().parent.parent.parent
+    out_path = root_dir / "frontend" / "public" / "models" / "molar_case1.glb"
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     molar = extract_clean_molar()

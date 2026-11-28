@@ -1,32 +1,15 @@
 {
-  "name": "dental-health-landing",
+  "name": "opensmile-platform",
+  "version": "1.0.0",
   "private": true,
-  "version": "0.0.0",
-  "type": "module",
+  "description": "OpenSmile clinical dental education SaaS platform (frontend + FastAPI backend + Supabase database)",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc -b && vite build",
-    "preview": "vite preview"
-  },
-  "dependencies": {
-    "@mux/mux-player-react": "^3.14.1",
-    "@react-three/drei": "^9.122.0",
-    "@react-three/fiber": "^8.18.0",
-    "gsap": "^3.15.1",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1",
-    "three": "^0.187.0",
-    "zustand": "^5.1.0"
-  },
-  "devDependencies": {
-    "@types/react": "^18.3.12",
-    "@types/react-dom": "^18.3.1",
-    "@types/three": "^0.187.0",
-    "@vitejs/plugin-react": "^4.3.4",
-    "autoprefixer": "^10.4.20",
-    "postcss": "^8.4.49",
-    "tailwindcss": "^3.4.15",
-    "typescript": "~5.6.2",
-    "vite": "^5.4.11"
+    "dev": "pnpm --dir frontend dev -- --port 5173",
+    "dev:frontend": "pnpm --dir frontend dev -- --port 5173",
+    "dev:backend": "pnpm --dir backend dev",
+    "build": "pnpm --dir frontend build",
+    "build:frontend": "pnpm --dir frontend build",
+    "check:backend": "pnpm --dir backend check",
+    "preview": "pnpm --dir frontend preview"
   }
 }
