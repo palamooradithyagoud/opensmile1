@@ -707,6 +707,25 @@ const roadmapStages: RoadmapStage[] = [
   },
 ];
 
+function getRoadmapRevealStyle(
+  isRevealed: boolean,
+  enterDelayMs: number,
+  hiddenTransform: string,
+): React.CSSProperties {
+  if (isRevealed) {
+    return {
+      opacity: 1,
+      transform: 'translate3d(0, 0, 0) scale(1)',
+      transition: `opacity 600ms cubic-bezier(0.16, 1, 0.3, 1) ${enterDelayMs}ms, transform 660ms cubic-bezier(0.16, 1, 0.3, 1) ${enterDelayMs}ms`,
+    };
+  }
+  return {
+    opacity: 0,
+    transform: hiddenTransform,
+    transition: 'opacity 320ms ease-out 0ms, transform 360ms ease-out 0ms',
+  };
+}
+
 function DentalRoadmap({
   resetSignal = 0,
   onFullscreenViewChange,
@@ -719,6 +738,106 @@ function DentalRoadmap({
   const [learningSession, setLearningSession] = useState<LearningSession | null>(null);
   const [activeGame, setActiveGame] = useState<string | null>(null);
   const [comingSoonPractice, setComingSoonPractice] = useState<{ label: string; unitId: number } | null>(null);
+  const [headerVisible, setHeaderVisible] = useState(false);
+  const [revealedStages, setRevealedStages] = useState<Record<string, boolean>>({});
+
+  const stageRowRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const spineContainerRef = useRef<HTMLDivElement | null>(null);
+  const spineProgressRef = useRef<HTMLDivElement | null>(null);
+  const isRoadmapVisible = !activeGame && !learningSession;
+
+  useEffect(() => {
+    if (!isRoadmapVisible) return;
+
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    if (prefersReduced) {
+      setHeaderVisible(true);
+      const all: Record<string, boolean> = {};
+      for (const st of roadmapStages) all[st.num] = true;
+      setRevealedStages(all);
+      if (spineProgressRef.current) {
+        spineProgressRef.current.style.transform = 'scaleY(1)';
+      }
+      return;
+    }
+
+    const headerRaf = window.requestAnimationFrame(() => setHeaderVisible(true));
+
+    const syncStagesWithScroll = () => {
+      const vh = window.innerHeight || 800;
+      const enterCutoff = vh * 0.86;
+      const exitCutoff = vh * 0.95;
+
+      setRevealedStages((prev) => {
+        let changed = false;
+        const next: Record<string, boolean> = { ...prev };
+        for (const st of roadmapStages) {
+          const el = stageRowRefs.current[st.num];
+          if (!el) continue;
+          const rect = el.getBoundingClientRect();
+          const wasRevealed = Boolean(prev[st.num]);
+
+          if (!wasRevealed && rect.top <= enterCutoff) {
+            next[st.num] = true;
+            changed = true;
+          } else if (wasRevealed && rect.top > exitCutoff) {
+            next[st.num] = false;
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    };
+
+    const observer = new IntersectionObserver(
+      () => {
+        syncStagesWithScroll();
+      },
+      { threshold: [0, 0.15] },
+    );
+
+    for (const st of roadmapStages) {
+      const el = stageRowRefs.current[st.num];
+      if (el) observer.observe(el);
+    }
+
+    const updateSpineProgress = () => {
+      const container = spineContainerRef.current;
+      const bar = spineProgressRef.current;
+      if (!container || !bar) return;
+      const rect = container.getBoundingClientRect();
+      const triggerY = window.innerHeight * 0.72;
+      const raw = (triggerY - rect.top) / Math.max(1, rect.height);
+      const clamped = Math.max(0.06, Math.min(1, raw));
+      bar.style.transform = `scaleY(${clamped})`;
+    };
+
+    let scrollRaf = 0;
+    const onScrollOrResize = () => {
+      if (scrollRaf) return;
+      scrollRaf = window.requestAnimationFrame(() => {
+        scrollRaf = 0;
+        updateSpineProgress();
+        syncStagesWithScroll();
+      });
+    };
+
+    syncStagesWithScroll();
+    updateSpineProgress();
+    window.addEventListener('scroll', onScrollOrResize, { passive: true });
+    window.addEventListener('resize', onScrollOrResize);
+
+    return () => {
+      window.cancelAnimationFrame(headerRaf);
+      if (scrollRaf) window.cancelAnimationFrame(scrollRaf);
+      observer.disconnect();
+      window.removeEventListener('scroll', onScrollOrResize);
+      window.removeEventListener('resize', onScrollOrResize);
+    };
+  }, [isRoadmapVisible, resetSignal]);
 
   useEffect(() => {
     onFullscreenViewChange?.(Boolean(learningSession));
@@ -953,7 +1072,7 @@ function DentalRoadmap({
 
   return (
     <div
-      className="min-h-screen w-full pt-24 pb-20 px-4 md:px-8"
+      className="min-h-screen w-full overflow-x-hidden pt-24 pb-20 px-4 md:px-8"
       style={{
         backgroundColor: '#fafafa',
         backgroundImage: 'radial-gradient(#d4d4d8 1px, transparent 1px)',
@@ -961,7 +1080,14 @@ function DentalRoadmap({
       }}
     >
       <div className="max-w-6xl mx-auto mb-10 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
+        <div
+          style={{
+            opacity: headerVisible ? 1 : 0,
+            transform: headerVisible ? 'translate3d(0, 0, 0)' : 'translate3d(0, 18px, 0)',
+            transition:
+              'opacity 560ms cubic-bezier(0.16, 1, 0.3, 1), transform 620ms cubic-bezier(0.16, 1, 0.3, 1)',
+          }}
+        >
           <span className="inline-flex items-center px-3 py-1 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-600 text-xs font-semibold mb-2">
             BDS · Dental-Only Syllabus
           </span>
@@ -973,19 +1099,32 @@ function DentalRoadmap({
           </p>
         </div>
 
-        <div className="flex items-center gap-3 shrink-0">
+        <div
+          className="flex items-center gap-3 shrink-0"
+          style={{
+            opacity: headerVisible ? 1 : 0,
+            transform: headerVisible ? 'translate3d(0, 0, 0)' : 'translate3d(0, 14px, 0)',
+            transition:
+              'opacity 560ms cubic-bezier(0.16, 1, 0.3, 1) 100ms, transform 620ms cubic-bezier(0.16, 1, 0.3, 1) 100ms',
+          }}
+        >
           <span className="px-3.5 py-2 rounded-full bg-white border border-neutral-200 text-xs font-semibold text-neutral-700 tabular-nums shadow-sm">
             {completedTopics.length} / {totalTopics} topics completed
           </span>
         </div>
       </div>
 
-      <div className="relative max-w-6xl mx-auto">
-        {/* Vertical dashed spine on desktop */}
+      <div ref={spineContainerRef} className="relative max-w-6xl mx-auto">
+        {/* Vertical dashed base spine + live scroll progress highlight on desktop */}
         <div className="hidden lg:block absolute left-1/2 -translate-x-1/2 top-4 bottom-4 border-l-2 border-dashed border-neutral-300 pointer-events-none" />
+        <div
+          ref={spineProgressRef}
+          className="hidden lg:block absolute left-1/2 -translate-x-1/2 top-4 bottom-4 w-0.5 origin-top rounded-full bg-gradient-to-b from-indigo-500 via-blue-500 to-sky-400 pointer-events-none transition-transform duration-150 ease-out"
+          style={{ transform: 'scaleY(0.06)' }}
+        />
 
         <div className="space-y-10 lg:space-y-14">
-          {roadmapStages.map((stage) => {
+          {roadmapStages.map((stage, stageIdx) => {
             const theme = ROADMAP_THEME[stage.color];
             const leftHasSubjects = stage.side === 'left';
             const rightHasSubjects = stage.side === 'right';
@@ -993,15 +1132,31 @@ function DentalRoadmap({
             const rightHasPractice = stage.side === 'left' && Boolean(stage.practice?.length);
             const hasLeftCard = leftHasSubjects || leftHasPractice;
             const hasRightCard = rightHasSubjects || rightHasPractice;
+            const isRevealed = Boolean(revealedStages[stage.num]);
+            const stageBaseDelay = stageIdx < 2 ? stageIdx * 110 : 0;
+            const branchTransition = isRevealed
+              ? `stroke-dashoffset 500ms cubic-bezier(0.22, 1, 0.36, 1) ${stageBaseDelay + 80}ms`
+              : 'stroke-dashoffset 280ms ease-out 0ms';
 
             return (
               <div
                 key={stage.num}
+                ref={(el) => {
+                  stageRowRefs.current[stage.num] = el;
+                }}
+                data-stage-num={stage.num}
                 className="relative grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-start lg:items-center gap-4 lg:gap-0"
               >
                 {/* Left Slot */}
                 <div className="flex items-center w-full order-2 lg:order-1">
-                  <div className="flex-1 min-w-0">
+                  <div
+                    className="flex-1 min-w-0 will-change-transform"
+                    style={getRoadmapRevealStyle(
+                      isRevealed,
+                      stageBaseDelay + 130,
+                      'translate3d(-24px, 18px, 0) scale(0.97)',
+                    )}
+                  >
                     {leftHasSubjects && renderSubjectsCard(stage)}
                     {leftHasPractice && stage.practice && renderPracticeCard(stage.practice, stage.subjects[0].id)}
                   </div>
@@ -1014,9 +1169,12 @@ function DentalRoadmap({
                       className="hidden lg:block shrink-0 text-neutral-300"
                     >
                       <path
-                        d="M 0 14 C 24 14, 24 22, 48 22"
+                        d="M 48 22 C 24 22, 24 14, 0 14"
                         stroke="currentColor"
                         strokeWidth="2"
+                        strokeDasharray={64}
+                        strokeDashoffset={isRevealed ? 0 : 64}
+                        style={{ transition: branchTransition }}
                       />
                     </svg>
                   ) : (
@@ -1027,7 +1185,12 @@ function DentalRoadmap({
                 {/* Center Stage Node */}
                 <div className="relative z-10 flex justify-start lg:justify-center order-1 lg:order-2">
                   <div
-                    className={`inline-flex items-center gap-2.5 px-5 py-2.5 rounded-2xl bg-white border-2 ${theme.nodeBorder} shadow-sm`}
+                    className={`inline-flex items-center gap-2.5 px-5 py-2.5 rounded-2xl bg-white border-2 ${theme.nodeBorder} shadow-sm will-change-transform`}
+                    style={getRoadmapRevealStyle(
+                      isRevealed,
+                      stageBaseDelay,
+                      'translate3d(0, 14px, 0) scale(0.88)',
+                    )}
                   >
                     <span className="text-sm font-semibold text-neutral-400 tabular-nums">
                       {stage.num}
@@ -1052,12 +1215,22 @@ function DentalRoadmap({
                         d="M 0 22 C 24 22, 24 14, 48 14"
                         stroke="currentColor"
                         strokeWidth="2"
+                        strokeDasharray={64}
+                        strokeDashoffset={isRevealed ? 0 : 64}
+                        style={{ transition: branchTransition }}
                       />
                     </svg>
                   ) : (
                     <div className="hidden lg:block w-12 shrink-0" />
                   )}
-                  <div className="flex-1 min-w-0">
+                  <div
+                    className="flex-1 min-w-0 will-change-transform"
+                    style={getRoadmapRevealStyle(
+                      isRevealed,
+                      stageBaseDelay + 210,
+                      'translate3d(24px, 18px, 0) scale(0.97)',
+                    )}
+                  >
                     {rightHasSubjects && renderSubjectsCard(stage)}
                     {rightHasPractice && stage.practice && renderPracticeCard(stage.practice, stage.subjects[0].id)}
                   </div>
@@ -1384,7 +1557,7 @@ function OpenSmilePillNavbar({
   return (
     <>
       <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 w-[94%] lg:w-fit max-w-[96%]">
-        <header className="flex items-center justify-between lg:justify-start gap-4 md:gap-5 px-5 md:px-6 py-2.5 rounded-full bg-[#111115]/95 backdrop-blur-md border border-white/10 shadow-[0_12px_36px_rgba(0,0,0,0.28)] text-white">
+        <header className="flex items-center justify-between lg:justify-start gap-4 md:gap-5 px-5 md:px-6 py-2.5 rounded-full bg-[#161618] border border-[#2a2a2e] shadow-[0_12px_36px_rgba(0,0,0,0.45)] text-white">
           <a
             href="#home"
             onClick={(e) => {
@@ -1429,7 +1602,11 @@ function OpenSmilePillNavbar({
                 setProfileOpen(true);
               }}
               aria-label="Open profile badge"
-              className="w-8 h-8 rounded-full border bg-blue-600/20 hover:bg-blue-600 border-blue-400/35 hover:border-blue-500 text-blue-200 hover:text-white flex items-center justify-center transition-colors"
+              className={`w-8 h-8 rounded-full border flex items-center justify-center transition-colors ${
+                profileOpen
+                  ? 'bg-[#3b82f6] border-[#3b82f6] text-black'
+                  : 'bg-[#202024] border-[#303036] text-white hover:bg-[#2a2a30] active:bg-[#3b82f6] active:border-[#3b82f6] active:text-black'
+              }`}
             >
               <svg
                 width="16"
@@ -1464,7 +1641,7 @@ function OpenSmilePillNavbar({
         </header>
 
         {mobileOpen && (
-          <div className="lg:hidden mt-2 rounded-2xl bg-[#111115]/95 backdrop-blur-md border border-white/10 shadow-2xl p-3 flex flex-col gap-1">
+          <div className="lg:hidden mt-2 rounded-2xl bg-[#161618] border border-[#2a2a2e] shadow-2xl p-3 flex flex-col gap-1">
             {portalNavLinks.map((item) => (
               <a
                 key={item.label}
@@ -2547,6 +2724,7 @@ export function App() {
   const [showSplash, setShowSplash] = useState(true);
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [portalTab, setPortalTab] = useState('Home');
+  const [lastPortalTab, setLastPortalTab] = useState('Home');
   const [roadmapResetKey, setRoadmapResetKey] = useState(0);
   const [hidePortalNavbar, setHidePortalNavbar] = useState(false);
   const handleSplashComplete = useCallback(() => setShowSplash(false), []);
@@ -2555,25 +2733,37 @@ export function App() {
     <>
       {showSplash && <SplashScreen onComplete={handleSplashComplete} />}
       {isLoggedIn ? (
-        <div className="min-h-screen bg-white">
-          {!hidePortalNavbar && (
+        <div className={portalTab === 'Simulators' ? 'min-h-screen bg-[#18181b]' : 'min-h-screen bg-white'}>
+          {!hidePortalNavbar && portalTab !== 'Simulators' && (
             <OpenSmilePillNavbar
               activeTab={portalTab}
               onSelectTab={(label) => {
                 if (label === 'Roadmaps' && portalTab === 'Roadmaps') {
                   setRoadmapResetKey((k) => k + 1);
                 }
+                if (label !== 'Simulators') {
+                  setLastPortalTab(label);
+                }
                 setPortalTab(label);
               }}
               onSignOut={() => {
                 setIsLoggedIn(false);
                 setPortalTab('Home');
+                setLastPortalTab('Home');
                 setHidePortalNavbar(false);
                 window.scrollTo({ top: 0 });
               }}
             />
           )}
-          {portalTab === 'Simulators' && <SimPreview embedded />}
+          {portalTab === 'Simulators' && (
+            <SimPreview
+              embedded
+              onBack={() => {
+                setPortalTab(lastPortalTab);
+                window.scrollTo({ top: 0 });
+              }}
+            />
+          )}
           {portalTab === 'Roadmaps' && (
             <DentalRoadmap
               resetSignal={roadmapResetKey}

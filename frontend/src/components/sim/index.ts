@@ -7,3 +7,8 @@ export { RealisticBleedEffects } from './RealisticBleedEffects';
 export { SimSoundController } from './SimSoundController';
 export { OperationVisuals } from './OperationVisuals';
 export { OperationResultModal } from './OperationResultModal';
+export {
+  InstrumentArcDock,
+  SHORT_TOOL_LABELS,
+  type ArcInstrumentItem,
+} from './InstrumentArcDock';
