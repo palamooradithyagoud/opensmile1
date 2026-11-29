@@ -31,7 +31,7 @@ export interface SimAttemptRecord {
 
 const SAVED_VIDEOS_KEY = 'opensmile_saved_videos';
 const SIM_ATTEMPTS_KEY = 'opensmile_sim_attempts';
-const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '');
+const API_BASE = (import.meta.env?.VITE_API_BASE_URL ?? '').replace(/\/$/, '');
 
 export function getSavedVideos(): SavedLectureVideo[] {
   if (typeof window === 'undefined') return [];
@@ -108,7 +108,7 @@ export function recordSimAttempt(summary: OperationResultSummary): SimAttemptRec
   }
 
   // Best-effort sync to FastAPI / Supabase without blocking simulator UX
-  if (typeof fetch !== 'undefined') {
+  if (typeof window !== 'undefined' && typeof fetch !== 'undefined') {
     void fetch(`${API_BASE}/api/v1/attempts`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

@@ -19,7 +19,18 @@ export type SimSoundId =
   | 'etch_bond'
   | 'composite_pack'
   | 'cure_complete'
-  | 'op_complete';
+  | 'op_complete'
+  | 'elevator_luxate'
+  | 'forceps_extract'
+  | 'tooth_extract_pop'
+  | 'tray_drop'
+  | 'tooth_place'
+  | 'implant_torque'
+  | 'ortho_paste_brush'
+  | 'bracket_snap'
+  | 'wire_thread'
+  | 'spring_attach'
+  | 'ortho_timelapse_tick';
 
 const ALL_SOUNDS: SimSoundId[] = [
   'diamond_bur',
@@ -43,6 +54,17 @@ const ALL_SOUNDS: SimSoundId[] = [
   'composite_pack',
   'cure_complete',
   'op_complete',
+  'elevator_luxate',
+  'forceps_extract',
+  'tooth_extract_pop',
+  'tray_drop',
+  'tooth_place',
+  'implant_torque',
+  'ortho_paste_brush',
+  'bracket_snap',
+  'wire_thread',
+  'spring_attach',
+  'ortho_timelapse_tick',
 ];
 
 interface ActiveLoop {

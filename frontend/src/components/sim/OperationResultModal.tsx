@@ -4,12 +4,16 @@ const OP_TITLES: Record<OperationType, string> = {
   cavity_removal: 'Operation 1: Caries Excavation & Anesthesia',
   teeth_whitening: 'Operation 2: Clinical Teeth Whitening',
   cavity_filling: 'Operation 3: Composite Cavity Restoration',
+  tooth_replacement: 'Operation 4: Tooth Extraction & Replacement',
+  braces_alignment: 'Operation 5: Upper Jaw Braces & Alignment',
 };
 
 const NEXT_OP: Record<OperationType, { id: OperationType; label: string }> = {
   cavity_removal: { id: 'teeth_whitening', label: 'Next: Teeth Whitening →' },
   teeth_whitening: { id: 'cavity_filling', label: 'Next: Cavity Filling →' },
-  cavity_filling: { id: 'cavity_removal', label: 'Back to Op 1 →' },
+  cavity_filling: { id: 'tooth_replacement', label: 'Next: Tooth Replacement →' },
+  tooth_replacement: { id: 'braces_alignment', label: 'Next: Braces & Alignment →' },
+  braces_alignment: { id: 'cavity_removal', label: 'Back to Op 1 →' },
 };
 
 export function OperationResultModal() {

@@ -1,7 +1,20 @@
 import { create } from 'zustand';
+import {
+  ORTHO_CASE_STATS,
+  UPPER_SPRING_SPAN_COUNT,
+  UPPER_TOOTH_COUNT,
+  computeOverallAlignmentPct,
+} from '../components/sim/orthoBiometrics';
 import { recordSimAttempt } from '../utils/studentProfileStorage';
 
-export type OperationType = 'cavity_removal' | 'teeth_whitening' | 'cavity_filling';
+export type OperationType =
+  | 'cavity_removal'
+  | 'teeth_whitening'
+  | 'cavity_filling'
+  | 'tooth_replacement'
+  | 'braces_alignment';
+
+export type ExtractedToothState = 'in_socket' | 'in_hand' | 'in_tray';
 
 export type DentalTool =
   | 'diamond_bur'
@@ -13,7 +26,15 @@ export type DentalTool =
   | 'whitening_gel'
   | 'uv_light'
   | 'etch_bond'
-  | 'composite_applicator';
+  | 'composite_applicator'
+  | 'elevator'
+  | 'forceps'
+  | 'new_tooth'
+  | 'implant_driver'
+  | 'ortho_paste'
+  | 'bracket_lock'
+  | 'archwire'
+  | 'ortho_spring';
 
 export interface OperationResultSummary {
   operation: OperationType;
@@ -78,6 +99,11 @@ export interface BleedSite {
   rotation: number;
 }
 
+export interface PaintStamp {
+  pos: [number, number, number];
+  strength: number;
+}
+
 export interface SimErrorLog {
   id: string;
   code: string;
@@ -93,6 +119,7 @@ export interface SimState {
   isDrilling: boolean;
   currentDepthMm: number;
   hoveredLayer: ToothLayer;
+  isToolBlocked: boolean;
   tremorIndex: number;
   bleedingOpacity: number;
   gumBleedingOpacity: number;
@@ -126,14 +153,37 @@ export interface SimState {
 
   // Op 2: Teeth whitening state
   plaqueCleanedPct: number;
+  gumBarrierPct: number;
   gumBarrierApplied: boolean;
+  gumBarrierSectors: [number, number, number, number, number];
+  barrierStamps: PaintStamp[];
   whiteningGelPct: number;
+  whiteningGelSectors: [number, number, number, number];
+  gelStamps: PaintStamp[];
   whiteningProgressPct: number;
 
   // Op 3: Cavity filling state
   bondPrepPct: number;
   fillPct: number;
   curePct: number;
+
+  // Op 4: Tooth extraction & replacement state
+  luxationPct: number;
+  extractionPct: number;
+  extractedToothState: ExtractedToothState;
+  newToothPlaced: boolean;
+  implantSeatPct: number;
+
+  // Op 5: Upper jaw braces & alignment timeline state
+  orthoPastedTeeth: boolean[];
+  orthoLocksTeeth: boolean[];
+  orthoCurePct: number;
+  orthoWireInstalled: boolean;
+  orthoSpringSpans: boolean[];
+  bracesInstalled: boolean;
+  bracesTotalMonths: number;
+  bracesElapsedMonths: number;
+  bracesPlaying: boolean;
 
   // Completion & grading state
   operationCompleted: boolean;
@@ -145,17 +195,40 @@ export interface SimState {
   toggleTool: (tool: DentalTool) => void;
   toggleAnesthesiaBottle: () => void;
   setDrilling: (drilling: boolean) => void;
+  setToolBlocked: (blocked: boolean, notice?: string | null) => void;
   setDrawingAnesthesia: (drawing: boolean) => void;
   updateRaycastMetrics: (depthMm: number, layer: ToothLayer, cursorDelta: number) => void;
   erodeCaries: (pctRemoved: number) => void;
   setCariesProgress: (remainingCount: number, totalCount: number) => void;
   applySuction: (deltaSec: number, area?: 'tooth' | 'gum') => void;
   applyProphyPolish: (deltaSec: number) => void;
-  applyGingivalBarrier: () => void;
-  applyWhiteningGel: (deltaSec: number) => void;
+  applyGingivalBarrier: (
+    point: [number, number, number],
+    targetLayer: ToothLayer,
+    deltaSec: number,
+  ) => void;
+  applyWhiteningGel: (
+    point: [number, number, number],
+    targetLayer: ToothLayer,
+    deltaSec: number,
+  ) => void;
   applyUvLight: (deltaSec: number, targetLayer: ToothLayer) => void;
   applyEtchBond: (deltaSec: number) => void;
   applyCompositeFill: (deltaSec: number) => void;
+  removeCompositeFill: (deltaSec: number) => void;
+  applyElevatorLuxation: (deltaSec: number, targetKind: 'bad' | 'healthy' | 'gum') => void;
+  applyForcepsExtract: (deltaSec: number, targetKind: 'bad' | 'healthy' | 'gum') => void;
+  placeBadToothInTray: () => void;
+  placeNewReplacementTooth: (targetKind: 'socket' | 'healthy' | 'gum') => void;
+  applyImplantTorque: (deltaSec: number, targetKind: 'new_tooth' | 'healthy' | 'gum') => void;
+  applyOrthoPasteTooth: (toothIdx: number) => void;
+  applyOrthoBracketTooth: (toothIdx: number) => void;
+  applyOrthoUvCure: (deltaSec: number) => void;
+  installOrthoWire: () => void;
+  applyOrthoSpringSpan: (spanIdx: number) => void;
+  advanceBracesTime: (deltaMonths: number) => void;
+  setBracesElapsedMonths: (months: number) => void;
+  toggleBracesPlaying: () => void;
   completeOperation: () => void;
   dismissOperationResult: () => void;
   triggerGumTrauma: (
@@ -201,6 +274,7 @@ let anesthesiaIntervalId: ReturnType<typeof setInterval> | null = null;
 let completionTimeoutId: ReturnType<typeof setTimeout> | null = null;
 let lastPrematurePainLogTime = 0;
 let lastGumTraumaLogTime = 0;
+let lastToothFlinchTime = 0;
 let lastWorkflowWarnTime = 0;
 
 function stopCompletionTimeout() {
@@ -210,7 +284,7 @@ function stopCompletionTimeout() {
   }
 }
 
-function scheduleCompletionResult() {
+function scheduleCompletionResult(delayMs = 650) {
   if (completionTimeoutId) return;
   completionTimeoutId = setTimeout(() => {
     completionTimeoutId = null;
@@ -218,7 +292,7 @@ function scheduleCompletionResult() {
     if (!s.operationCompleted) {
       s.completeOperation();
     }
-  }, 650);
+  }, delayMs);
 }
 
 function evaluateOperationResult(state: SimState): OperationResultSummary {
@@ -229,6 +303,9 @@ function evaluateOperationResult(state: SimState): OperationResultSummary {
   if (state.patientStatus === 'coma' || dose > MAX_SAFE_DOSE_ML) {
     anesthesiaScore = 0;
     anesthesiaLabel = `Critical Overdose (${dose.toFixed(2)} mL > ${MAX_SAFE_DOSE_ML.toFixed(1)} mL) — Patient Coma`;
+  } else if (state.operationType === 'braces_alignment') {
+    anesthesiaScore = 35;
+    anesthesiaLabel = 'Non-invasive orthodontics (no anesthesia required)';
   } else if (dose <= 0.01) {
     anesthesiaScore = 0;
     anesthesiaLabel = 'No anesthesia given before procedure';
@@ -251,17 +328,45 @@ function evaluateOperationResult(state: SimState): OperationResultSummary {
     procedureLabel = `Caries Removed: ${cleaned.toFixed(0)}%`;
   } else if (state.operationType === 'teeth_whitening') {
     const polishPts = (state.plaqueCleanedPct / 100) * 7;
-    const barrierPts = state.gumBarrierApplied ? 6 : 0;
+    const barrierPts = state.gumBarrierApplied ? 6 : Math.round((state.gumBarrierPct / 100) * 5);
     const gelPts = (state.whiteningGelPct / 100) * 7;
     const whitePts = (state.whiteningProgressPct / 100) * 15;
     procedureScore = Math.round(polishPts + barrierPts + gelPts + whitePts);
     procedureLabel = `Whitening Achieved: ${Math.round(state.whiteningProgressPct)}%`;
-  } else {
+  } else if (state.operationType === 'cavity_filling') {
     const bondPts = (state.bondPrepPct / 100) * 10;
     const fillPts = (state.fillPct / 100) * 13;
     const curePts = (state.curePct / 100) * 12;
     procedureScore = Math.round(bondPts + fillPts + curePts);
     procedureLabel = `Fill: ${Math.round(state.fillPct)}% · Cured: ${Math.round(state.curePct)}%`;
+  } else if (state.operationType === 'tooth_replacement') {
+    const luxPts = (state.luxationPct / 100) * 7;
+    const extPts = (state.extractionPct / 100) * 8;
+    const trayPts = state.extractedToothState === 'in_tray' ? 5 : 0;
+    const placePts = state.newToothPlaced ? 7 : 0;
+    const seatPts = (state.implantSeatPct / 100) * 8;
+    procedureScore = Math.round(luxPts + extPts + trayPts + placePts + seatPts);
+    procedureLabel = state.newToothPlaced
+      ? `3rd Tooth Seated: ${Math.round(state.implantSeatPct)}%`
+      : `Extracted: ${Math.round(state.extractionPct)}%`;
+  } else {
+    const pastedCount = state.orthoPastedTeeth.filter(Boolean).length;
+    const locksCount = state.orthoLocksTeeth.filter(Boolean).length;
+    const springsCount = state.orthoSpringSpans.filter(Boolean).length;
+    const alignPct = computeOverallAlignmentPct(state.bracesElapsedMonths, state.bracesTotalMonths);
+    const pastePts = (pastedCount / UPPER_TOOTH_COUNT) * 6;
+    const lockPts = (locksCount / UPPER_TOOTH_COUNT) * 8;
+    const curePts = (state.orthoCurePct / 100) * 5;
+    const wirePts = state.orthoWireInstalled ? 6 : 0;
+    const springPts = (springsCount / UPPER_SPRING_SPAN_COUNT) * 5;
+    const alignPts = (alignPct / 100) * 5;
+    procedureScore = Math.round(pastePts + lockPts + curePts + wirePts + springPts + alignPts);
+    procedureLabel =
+      state.bracesElapsedMonths >= state.bracesTotalMonths
+        ? `10/10 Arch Aligned · ${state.bracesTotalMonths} Mo Complete`
+        : state.bracesInstalled
+          ? `Aligned ${Math.round(alignPct)}% · Mo ${state.bracesElapsedMonths.toFixed(1)}/${state.bracesTotalMonths}`
+          : `Paste ${pastedCount}/10 · Locks ${locksCount}/10 · Springs ${springsCount}/${UPPER_SPRING_SPAN_COUNT}`;
   }
 
   const peakBleed = Math.max(state.peakToothBleedPct, state.peakGumBleedPct);
@@ -270,7 +375,14 @@ function evaluateOperationResult(state: SimState): OperationResultSummary {
   let bleedingLabel = 'No bleeding occurred (+0 penalty)';
 
   if (peakBleed > 2) {
-    if (currentBleed <= 5) {
+    if (
+      state.operationType === 'tooth_replacement' &&
+      currentBleed <= 5 &&
+      state.peakGumBleedPct <= 5
+    ) {
+      bleedingPenalty = 0;
+      bleedingLabel = 'Extraction socket hemostasis achieved with Suction (+0 penalty)';
+    } else if (currentBleed <= 5) {
       bleedingPenalty = -Math.min(15, Math.max(3, Math.round(peakBleed * 0.14)));
       bleedingLabel = `Peak bleeding ${Math.round(peakBleed)}% (cleared with Suction)`;
     } else {
@@ -359,6 +471,36 @@ function upsertBleedSite(
     rotation: ((sites.length * 1.37 + Math.abs(point[0] * 17 + point[1] * 23)) % (Math.PI * 2)),
   };
   return [...sites.slice(-(maxSites - 1)), nextSite];
+}
+
+function upsertPaintStamp(
+  stamps: PaintStamp[],
+  point: [number, number, number],
+  strengthStep: number,
+  mergeDist: number,
+  maxStamps: number,
+): PaintStamp[] {
+  const idx = stamps.findIndex(
+    (s) =>
+      Math.hypot(s.pos[0] - point[0], s.pos[1] - point[1], s.pos[2] - point[2]) < mergeDist,
+  );
+  if (idx >= 0) {
+    const existing = stamps[idx];
+    if (existing.strength >= 0.995) {
+      return stamps;
+    }
+    const nextStrength = Math.min(1, Number((existing.strength + strengthStep).toFixed(3)));
+    if (nextStrength === existing.strength) {
+      return stamps;
+    }
+    return stamps.map((s, i) => (i === idx ? { ...s, strength: nextStrength } : s));
+  }
+  const initialStrength = Math.min(1, Math.max(0.45, strengthStep * 1.6));
+  const nextStamp: PaintStamp = { pos: point, strength: initialStrength };
+  if (stamps.length >= maxStamps) {
+    return [...stamps.slice(1), nextStamp];
+  }
+  return [...stamps, nextStamp];
 }
 
 function scheduleFlinchReset() {
@@ -456,6 +598,7 @@ export const useSimStore = create<SimState>((set) => ({
   isDrilling: false,
   currentDepthMm: 0,
   hoveredLayer: 'none',
+  isToolBlocked: false,
   tremorIndex: 0,
   bleedingOpacity: 0,
   gumBleedingOpacity: 0,
@@ -487,13 +630,34 @@ export const useSimStore = create<SimState>((set) => ({
   hasAnesthesiaOnsetCompleted: false,
 
   plaqueCleanedPct: 0,
+  gumBarrierPct: 0,
   gumBarrierApplied: false,
+  gumBarrierSectors: [0, 0, 0, 0, 0],
+  barrierStamps: [],
   whiteningGelPct: 0,
+  whiteningGelSectors: [0, 0, 0, 0],
+  gelStamps: [],
   whiteningProgressPct: 0,
 
   bondPrepPct: 0,
   fillPct: 0,
   curePct: 0,
+
+  luxationPct: 0,
+  extractionPct: 0,
+  extractedToothState: 'in_socket',
+  newToothPlaced: false,
+  implantSeatPct: 0,
+
+  orthoPastedTeeth: Array(UPPER_TOOTH_COUNT).fill(false),
+  orthoLocksTeeth: Array(UPPER_TOOTH_COUNT).fill(false),
+  orthoCurePct: 0,
+  orthoWireInstalled: false,
+  orthoSpringSpans: Array(UPPER_SPRING_SPAN_COUNT).fill(false),
+  bracesInstalled: false,
+  bracesTotalMonths: ORTHO_CASE_STATS.totalMonths,
+  bracesElapsedMonths: 0,
+  bracesPlaying: false,
 
   operationCompleted: false,
   operationResult: null,
@@ -507,6 +671,7 @@ export const useSimStore = create<SimState>((set) => ({
     stopCompletionTimeout();
     lastPrematurePainLogTime = 0;
     lastGumTraumaLogTime = 0;
+    lastToothFlinchTime = 0;
     lastWorkflowWarnTime = 0;
     const noticeByOp: Record<OperationType, string> = {
       cavity_removal:
@@ -515,6 +680,10 @@ export const useSimStore = create<SimState>((set) => ({
         'Op 2: Anesthetize gum, polish yellow plaque (Prophy), apply Gingival Barrier, brush Gel & cure with UV Light.',
       cavity_filling:
         'Op 3: Anesthetize & ensure dry cavity (Suction if bleeding), Etch & Bond, pack Composite Fill, then cure with LED Light.',
+      tooth_replacement:
+        'Op 4: Anesthetize right gum, luxate bad tooth (Elevator), extract (Forceps) -> Steel Tray, Suction socket, place New Tooth & lock with Torque Driver.',
+      braces_alignment:
+        'Op 5: Brush Bond Paste, mount Locks, UV Cure, thread Archwire & hook Coil Springs to align.',
     };
     set((state) => ({
       operationType: op,
@@ -523,6 +692,7 @@ export const useSimStore = create<SimState>((set) => ({
       isDrawingAnesthesia: false,
       currentDepthMm: 0,
       hoveredLayer: 'none',
+      isToolBlocked: false,
       tremorIndex: 0,
       bleedingOpacity: 0,
       gumBleedingOpacity: 0,
@@ -549,12 +719,31 @@ export const useSimStore = create<SimState>((set) => ({
       anesthesiaDurationTotalSec: 0,
       hasAnesthesiaOnsetCompleted: false,
       plaqueCleanedPct: 0,
+      gumBarrierPct: 0,
       gumBarrierApplied: false,
+      gumBarrierSectors: [0, 0, 0, 0, 0],
+      barrierStamps: [],
       whiteningGelPct: 0,
+      whiteningGelSectors: [0, 0, 0, 0],
+      gelStamps: [],
       whiteningProgressPct: 0,
       bondPrepPct: 0,
       fillPct: 0,
       curePct: 0,
+      luxationPct: 0,
+      extractionPct: 0,
+      extractedToothState: 'in_socket',
+      newToothPlaced: false,
+      implantSeatPct: 0,
+      orthoPastedTeeth: Array(UPPER_TOOTH_COUNT).fill(false),
+      orthoLocksTeeth: Array(UPPER_TOOTH_COUNT).fill(false),
+      orthoCurePct: 0,
+      orthoWireInstalled: false,
+      orthoSpringSpans: Array(UPPER_SPRING_SPAN_COUNT).fill(false),
+      bracesInstalled: false,
+      bracesTotalMonths: ORTHO_CASE_STATS.totalMonths,
+      bracesElapsedMonths: 0,
+      bracesPlaying: false,
       operationCompleted: false,
       operationResult: null,
       resetCounter: state.resetCounter + 1,
@@ -565,6 +754,7 @@ export const useSimStore = create<SimState>((set) => ({
     set((state) => ({
       activeTool: tool === null ? null : state.activeTool === tool ? null : tool,
       isDrilling: false,
+      isToolBlocked: false,
       isDrawingAnesthesia: false,
       anesthesiaNotice:
         tool === 'syringe' && !state.hasAnesthesiaBottle && state.syringeDoseMl <= 0.01
@@ -576,6 +766,7 @@ export const useSimStore = create<SimState>((set) => ({
     set((state) => ({
       activeTool: tool === null ? null : state.activeTool === tool ? null : tool,
       isDrilling: false,
+      isToolBlocked: false,
       isDrawingAnesthesia: false,
       anesthesiaNotice:
         tool === 'syringe' && !state.hasAnesthesiaBottle && state.syringeDoseMl <= 0.01
@@ -589,6 +780,7 @@ export const useSimStore = create<SimState>((set) => ({
       return {
         activeTool: nextTool,
         isDrilling: false,
+        isToolBlocked: false,
         isDrawingAnesthesia: false,
         anesthesiaNotice:
           nextTool === 'syringe' && !state.hasAnesthesiaBottle && state.syringeDoseMl <= 0.01
@@ -607,6 +799,22 @@ export const useSimStore = create<SimState>((set) => ({
     })),
 
   setDrilling: (drilling) => set({ isDrilling: drilling }),
+
+  setToolBlocked: (blocked, notice) =>
+    set((state) => {
+      if (state.isToolBlocked === blocked && notice === undefined) return {};
+      const nextNotice =
+        notice !== undefined
+          ? notice
+          : !blocked && state.anesthesiaNotice?.startsWith('Anatomical nerve')
+            ? null
+            : state.anesthesiaNotice;
+      return {
+        isToolBlocked: blocked,
+        isDrilling: blocked ? false : state.isDrilling,
+        anesthesiaNotice: nextNotice,
+      };
+    }),
 
   setDrawingAnesthesia: (drawing) => set({ isDrawingAnesthesia: drawing }),
 
@@ -668,6 +876,14 @@ export const useSimStore = create<SimState>((set) => ({
         nextGumBleed <= 0.02 && state.anesthesiaNotice?.startsWith('Gingival')
           ? null
           : state.anesthesiaNotice;
+      const socketCleanNotice =
+        state.operationType === 'tooth_replacement' &&
+        state.extractedToothState === 'in_tray' &&
+        !state.newToothPlaced &&
+        nextToothBleed <= 0.05 &&
+        nextGumBleed <= 0.05
+          ? 'Socket clean & dry! Select New Tooth and click the empty right gum socket.'
+          : clearedGumNotice;
 
       return {
         bleedingOpacity: nextToothBleed <= 0.015 ? 0 : nextToothBleed,
@@ -675,7 +891,7 @@ export const useSimStore = create<SimState>((set) => ({
         pusOpacity: nextPus <= 0.015 ? 0 : nextPus,
         toothBleedSites: nextToothBleed <= 0.015 ? [] : state.toothBleedSites,
         gumBleedSites: nextGumBleed <= 0.015 ? [] : state.gumBleedSites,
-        anesthesiaNotice: clearedGumNotice,
+        anesthesiaNotice: socketCleanNotice,
       };
     }),
 
@@ -752,10 +968,32 @@ export const useSimStore = create<SimState>((set) => ({
         deltaSec * 1.15,
         6,
       );
+
+      const now = Date.now();
+      const shouldFlinch =
+        state.patientStatus !== 'coma' &&
+        !state.isFlinching &&
+        now - lastToothFlinchTime > 1150;
+      if (shouldFlinch) {
+        lastToothFlinchTime = now;
+        scheduleFlinchReset();
+      }
+
+      const showNotice =
+        state.patientStatus !== 'coma' &&
+        nextBleed > 0.04 &&
+        (!state.anesthesiaNotice ||
+          (!state.anesthesiaNotice.startsWith('PAIN!') &&
+            !state.anesthesiaNotice.startsWith('NERVE')));
+
       return {
         bleedingOpacity: nextBleed,
         peakToothBleedPct: Math.max(state.peakToothBleedPct, nextBleed * 100),
         toothBleedSites: nextSites,
+        isFlinching: shouldFlinch ? true : state.isFlinching,
+        anesthesiaNotice: showNotice
+          ? 'Tooth tissue lacerated & bleeding — keep tool gentle and use Suction!'
+          : state.anesthesiaNotice,
       };
     }),
 
@@ -772,17 +1010,65 @@ export const useSimStore = create<SimState>((set) => ({
       };
     }),
 
-  applyGingivalBarrier: () =>
+  applyGingivalBarrier: (point, targetLayer, deltaSec) =>
     set((state) => {
-      if (state.operationType !== 'teeth_whitening' || state.gumBarrierApplied) return {};
+      if (state.operationType !== 'teeth_whitening') return {};
+      if (state.gumBarrierApplied) {
+        return {
+          anesthesiaNotice:
+            'Gingival Barrier already sealed (100%) — switch to Whitening Gel and brush the enamel.',
+        };
+      }
+      if (targetLayer !== 'gum' && point[1] >= 0.28) {
+        return {
+          anesthesiaNotice:
+            'Aim along the pink gumline margin (left, front & right) to dispense Gingival Barrier.',
+        };
+      }
+
+      const nextStamps = upsertPaintStamp(
+        state.barrierStamps,
+        point,
+        deltaSec * 2.8,
+        0.055,
+        48,
+      );
+      const sectorCenters = [-0.3, -0.15, 0.0, 0.15, 0.3];
+      const clampedX = Math.max(-0.32, Math.min(0.32, point[0]));
+      const nextSectors = sectorCenters.map((cx, i) => {
+        const w = Math.max(0, 1 - Math.abs(clampedX - cx) / 0.2);
+        return Math.min(
+          1,
+          Number((state.gumBarrierSectors[i] + deltaSec * 2.1 * w).toFixed(3)),
+        );
+      }) as [number, number, number, number, number];
+
+      const avgPct = Math.min(
+        100,
+        Number(((nextSectors.reduce((sum, v) => sum + v, 0) / 5) * 100).toFixed(1)),
+      );
+      const isComplete =
+        (nextSectors.every((v) => v >= 0.72) && avgPct >= 90) || avgPct >= 97;
+
+      const missingSides: string[] = [];
+      if (nextSectors[0] < 0.72) missingSides.push('left');
+      if (nextSectors[2] < 0.72) missingSides.push('front');
+      if (nextSectors[4] < 0.72) missingSides.push('right');
+
       return {
-        gumBarrierApplied: true,
-        anesthesiaNotice:
-          'Gingival Barrier placed along gum margin! Brush Whitening Gel onto the yellow enamel.',
+        barrierStamps: nextStamps,
+        gumBarrierSectors: isComplete ? [1, 1, 1, 1, 1] : nextSectors,
+        gumBarrierPct: isComplete ? 100 : avgPct,
+        gumBarrierApplied: isComplete,
+        anesthesiaNotice: isComplete
+          ? 'Gingival Barrier sealed across full gumline (100%)! Brush Whitening Gel onto the enamel.'
+          : missingSides.length > 0 && avgPct >= 22
+            ? `Sealing gingival dam (${Math.round(avgPct)}%) — sweep across ${missingSides.join(' & ')} gum margin!`
+            : `Dispensing Gingival Barrier along gumline (${Math.round(avgPct)}%)...`,
       };
     }),
 
-  applyWhiteningGel: (deltaSec) =>
+  applyWhiteningGel: (point, targetLayer, deltaSec) =>
     set((state) => {
       if (state.operationType !== 'teeth_whitening') return {};
       if (!state.gumBarrierApplied) {
@@ -800,7 +1086,10 @@ export const useSimStore = create<SimState>((set) => ({
             {
               id: `CHEMICAL_BURN-${now}`,
               code: 'CHEMICAL_BURN',
-              message: 'Peroxide whitening gel burned unprotected pink gum — apply Gingival Barrier first!',
+              message:
+                state.gumBarrierPct > 0
+                  ? `Peroxide gel leaked onto unsealed gum (barrier only ${Math.round(state.gumBarrierPct)}%) — seal full gumline first!`
+                  : 'Peroxide whitening gel burned unprotected pink gum — apply Gingival Barrier first!',
               penalty: 15,
               severity: 'warn',
               timestamp: now,
@@ -812,7 +1101,9 @@ export const useSimStore = create<SimState>((set) => ({
           peakGumBleedPct: Math.max(state.peakGumBleedPct, nextGumBleed * 100),
           isFlinching: true,
           anesthesiaNotice:
-            'CHEMICAL BURN! Protect the gum with Gingival Barrier before applying Whitening Gel!',
+            state.gumBarrierPct > 0
+              ? `CHEMICAL BURN! Gum Barrier is only ${Math.round(state.gumBarrierPct)}% sealed — finish left, front & right gum margins first!`
+              : 'CHEMICAL BURN! Protect the gum with Gingival Barrier before applying Whitening Gel!',
           errorLogs: nextLogs,
         };
       }
@@ -823,20 +1114,62 @@ export const useSimStore = create<SimState>((set) => ({
         };
       }
 
-      const next = Math.min(100, Number((state.whiteningGelPct + deltaSec * 46).toFixed(1)));
+      if (targetLayer === 'gum') {
+        return {
+          anesthesiaNotice:
+            'Gingival Barrier protects the gum — brush Whitening Gel onto the tooth enamel!',
+        };
+      }
+
+      const nextStamps = upsertPaintStamp(state.gelStamps, point, deltaSec * 2.8, 0.075, 64);
+      const crownAnchors: [number, number, number][] = [
+        [-0.3, 0.46, 0.1],
+        [0.0, 0.36, 0.26],
+        [0.3, 0.46, 0.1],
+        [0.0, 0.82, 0.0],
+      ];
+      const nextSectors = crownAnchors.map((anchor, i) => {
+        const dist = Math.hypot(point[0] - anchor[0], point[1] - anchor[1], point[2] - anchor[2]);
+        let w = Math.max(0, 1 - dist / 0.36);
+        // If user rotated behind the tooth and brushed the lingual crown, reward corresponding side/top
+        if (point[2] < -0.08 && i === 3 && point[1] > 0.6) w = Math.max(w, 0.7);
+        if (point[2] < -0.08 && i === 0 && point[0] < -0.1) w = Math.max(w, 0.6);
+        if (point[2] < -0.08 && i === 2 && point[0] > 0.1) w = Math.max(w, 0.6);
+        return Math.min(
+          1,
+          Number((state.whiteningGelSectors[i] + deltaSec * 2.2 * w).toFixed(3)),
+        );
+      }) as [number, number, number, number];
+
+      const avgPct = Math.min(
+        100,
+        Number(((nextSectors.reduce((sum, v) => sum + v, 0) / 4) * 100).toFixed(1)),
+      );
+      const isComplete =
+        (nextSectors.every((v) => v >= 0.75) && avgPct >= 92) || avgPct >= 97;
+
+      const missingFaces: string[] = [];
+      if (nextSectors[0] < 0.7) missingFaces.push('left');
+      if (nextSectors[1] < 0.7) missingFaces.push('front');
+      if (nextSectors[2] < 0.7) missingFaces.push('right');
+      if (nextSectors[3] < 0.7) missingFaces.push('top');
+
       return {
-        whiteningGelPct: next,
-        anesthesiaNotice:
-          next >= 100
-            ? 'Whitening Gel coated (100%) — activate with UV Light to turn teeth white!'
-            : `Brushing 35% peroxide Whitening Gel (${Math.round(next)}%)...`,
+        gelStamps: nextStamps,
+        whiteningGelSectors: isComplete ? [1, 1, 1, 1] : nextSectors,
+        whiteningGelPct: isComplete ? 100 : avgPct,
+        anesthesiaNotice: isComplete
+          ? 'Whitening Gel coated across full crown (100%) — activate with UV Light to turn teeth white!'
+          : missingFaces.length > 0 && avgPct >= 20
+            ? `Whitening Gel (${Math.round(avgPct)}%) — brush ${missingFaces.join(', ')} enamel surfaces too!`
+            : `Brushing 35% peroxide Whitening Gel (${Math.round(avgPct)}%)...`,
       };
     }),
 
   applyUvLight: (deltaSec, targetLayer) =>
     set((state) => {
       if (state.operationType === 'teeth_whitening') {
-        if (!state.gumBarrierApplied || targetLayer === 'gum') {
+        if (!state.gumBarrierApplied) {
           const now = Date.now();
           scheduleFlinchReset();
           const nextGumBleed = Math.min(
@@ -851,7 +1184,7 @@ export const useSimStore = create<SimState>((set) => ({
               {
                 id: `CHEMICAL_BURN-${now}`,
                 code: 'CHEMICAL_BURN',
-                message: 'UV whitening exposure without Gingival Barrier irritated the gum!',
+                message: 'UV whitening exposure without full Gingival Barrier irritated the gum!',
                 penalty: 15,
                 severity: 'warn',
                 timestamp: now,
@@ -863,8 +1196,15 @@ export const useSimStore = create<SimState>((set) => ({
             peakGumBleedPct: Math.max(state.peakGumBleedPct, nextGumBleed * 100),
             isFlinching: true,
             anesthesiaNotice:
-              'Unprotected gum exposed to UV & bleach — apply Gingival Barrier first!',
+              'Unprotected gum exposed to UV & bleach — complete Gingival Barrier first!',
             errorLogs: nextLogs,
+          };
+        }
+
+        if (targetLayer === 'gum') {
+          return {
+            anesthesiaNotice:
+              'Gingival Barrier shields the gum — aim UV Light directly onto the Whitening Gel on the crown!',
           };
         }
 
@@ -981,6 +1321,429 @@ export const useSimStore = create<SimState>((set) => ({
             ? 'Composite Fill sculpted cleanly (100%) — use UV Light to cure & harden!'
             : `Packing sculpted composite resin (${Math.round(nextFill)}%)...`,
       };
+    }),
+
+  removeCompositeFill: (deltaSec) =>
+    set((state) => {
+      if (state.operationType !== 'cavity_filling' || state.fillPct <= 0) return {};
+      const rate = state.curePct >= 75 ? 32 : 48;
+      const rawNext = state.fillPct - deltaSec * rate;
+      const nextFill = rawNext <= 0.5 ? 0 : Number(rawNext.toFixed(1));
+      const nextCure = nextFill <= 0.5 ? 0 : Math.min(state.curePct, nextFill);
+      const reopenOp = nextFill < 95 && state.operationCompleted;
+      if (reopenOp) stopCompletionTimeout();
+
+      return {
+        fillPct: nextFill,
+        curePct: nextCure,
+        operationCompleted: reopenOp ? false : state.operationCompleted,
+        operationResult: reopenOp ? null : state.operationResult,
+        anesthesiaNotice:
+          nextFill === 0
+            ? 'Composite filling removed (0%) — cavity floor exposed!'
+            : `Excavating composite filling (${Math.round(nextFill)}% left)...`,
+      };
+    }),
+
+  applyElevatorLuxation: (deltaSec, targetKind) =>
+    set((state) => {
+      if (state.operationType !== 'tooth_replacement') return {};
+      if (targetKind === 'healthy') {
+        const now = Date.now();
+        scheduleFlinchReset();
+        let nextLogs = state.errorLogs;
+        if (now - lastWorkflowWarnTime > 2500) {
+          lastWorkflowWarnTime = now;
+          nextLogs = [
+            ...state.errorLogs,
+            {
+              id: `WRONG_TOOTH-${now}`,
+              code: 'WRONG_TOOTH',
+              message: 'Luxated healthy left tooth — operate only on the decayed right tooth!',
+              penalty: 15,
+              severity: 'warn',
+              timestamp: now,
+            },
+          ];
+        }
+        return {
+          isFlinching: true,
+          anesthesiaNotice: 'Wrong tooth! Use Elevator on the decayed right molar, not the healthy left tooth.',
+          errorLogs: nextLogs,
+        };
+      }
+      if (targetKind !== 'bad') return {};
+      if (state.extractedToothState !== 'in_socket') {
+        return {
+          anesthesiaNotice:
+            state.extractedToothState === 'in_hand'
+              ? 'Bad tooth already extracted — click the Steel Surgical Tray on the right!'
+              : 'Decayed tooth already discarded in the Steel Tray.',
+        };
+      }
+
+      const nextLux = Math.min(100, Number((state.luxationPct + deltaSec * 44).toFixed(1)));
+      const nextBleed = Math.min(0.22, Math.max(state.bleedingOpacity, Number(((nextLux / 100) * 0.18).toFixed(3))));
+      return {
+        luxationPct: nextLux,
+        bleedingOpacity: nextBleed,
+        peakToothBleedPct: Math.max(state.peakToothBleedPct, nextBleed * 100),
+        anesthesiaNotice:
+          nextLux >= 100
+            ? 'Decayed molar loosened (100%)! Switch to Forceps to extract it.'
+            : `Luxating periodontal ligament with Elevator (${Math.round(nextLux)}%)...`,
+      };
+    }),
+
+  applyForcepsExtract: (deltaSec, targetKind) =>
+    set((state) => {
+      if (state.operationType !== 'tooth_replacement') return {};
+      if (targetKind === 'healthy') {
+        const now = Date.now();
+        scheduleFlinchReset();
+        let nextLogs = state.errorLogs;
+        if (now - lastWorkflowWarnTime > 2500) {
+          lastWorkflowWarnTime = now;
+          nextLogs = [
+            ...state.errorLogs,
+            {
+              id: `WRONG_TOOTH-${now}`,
+              code: 'WRONG_TOOTH',
+              message: 'Attempted forceps extraction on healthy left molar!',
+              penalty: 20,
+              severity: 'warn',
+              timestamp: now,
+            },
+          ];
+        }
+        return {
+          isFlinching: true,
+          anesthesiaNotice: 'Wrong tooth! Extract the decayed right molar, never the healthy left tooth.',
+          errorLogs: nextLogs,
+        };
+      }
+      if (targetKind !== 'bad') return {};
+      if (state.extractedToothState !== 'in_socket') {
+        return {
+          anesthesiaNotice:
+            state.extractedToothState === 'in_hand'
+              ? 'Click the Steel Surgical Tray on the right to drop the extracted tooth!'
+              : 'Bad tooth already placed in the Steel Tray.',
+        };
+      }
+      if (state.luxationPct < 60) {
+        const now = Date.now();
+        scheduleFlinchReset();
+        let nextLogs = state.errorLogs;
+        if (now - lastWorkflowWarnTime > 2500) {
+          lastWorkflowWarnTime = now;
+          nextLogs = [
+            ...state.errorLogs,
+            {
+              id: `UNLUXATED_EXTRACTION-${now}`,
+              code: 'UNLUXATED_EXTRACTION',
+              message: 'Pulled with Forceps before loosening tooth with Elevator!',
+              penalty: 10,
+              severity: 'warn',
+              timestamp: now,
+            },
+          ];
+        }
+        return {
+          isFlinching: true,
+          anesthesiaNotice: `Loosen the decayed tooth with Elevator first (${Math.round(state.luxationPct)}% < 60%)!`,
+          errorLogs: nextLogs,
+        };
+      }
+
+      const nextExt = Math.min(100, Number((state.extractionPct + deltaSec * 42).toFixed(1)));
+      const extractedNow = nextExt >= 99.9;
+      const nextBleed = extractedNow
+        ? Math.max(state.bleedingOpacity, 0.72)
+        : Math.max(state.bleedingOpacity, Number((0.18 + (nextExt / 100) * 0.35).toFixed(3)));
+
+      return {
+        extractionPct: extractedNow ? 100 : nextExt,
+        extractedToothState: extractedNow ? 'in_hand' : 'in_socket',
+        bleedingOpacity: nextBleed,
+        peakToothBleedPct: Math.max(state.peakToothBleedPct, nextBleed * 100),
+        anesthesiaNotice: extractedNow
+          ? 'Decayed tooth extracted! Click the Steel Surgical Tray on the right to place it inside.'
+          : `Extracting decayed molar from socket (${Math.round(nextExt)}%)...`,
+      };
+    }),
+
+  placeBadToothInTray: () =>
+    set((state) => {
+      if (state.operationType !== 'tooth_replacement' || state.extractedToothState !== 'in_hand') {
+        return {};
+      }
+      return {
+        extractedToothState: 'in_tray',
+        anesthesiaNotice:
+          'Bad tooth placed in Steel Tray! Use Suction to clear socket blood, then select New Tooth.',
+      };
+    }),
+
+  placeNewReplacementTooth: (targetKind) =>
+    set((state) => {
+      if (state.operationType !== 'tooth_replacement') return {};
+      if (state.extractedToothState === 'in_socket') {
+        return {
+          anesthesiaNotice: 'Extract the decayed right molar first using Elevator & Forceps!',
+        };
+      }
+      if (state.extractedToothState === 'in_hand') {
+        return {
+          anesthesiaNotice: 'Place the extracted bad tooth into the Steel Surgical Tray first!',
+        };
+      }
+      if (targetKind === 'healthy') {
+        return {
+          anesthesiaNotice: 'Healthy left molar is intact — click the empty right gum socket to place New Tooth!',
+        };
+      }
+      if (targetKind !== 'socket') {
+        return {
+          anesthesiaNotice: 'Click directly on the empty right gum socket space to place the New Tooth!',
+        };
+      }
+      if (state.bleedingOpacity > 0.25 || state.gumBleedingOpacity > 0.25) {
+        return {
+          anesthesiaNotice: 'Socket is still bleeding — clear blood with Suction before placing New Tooth!',
+        };
+      }
+      if (state.newToothPlaced) {
+        return {
+          anesthesiaNotice: 'New 3rd tooth already positioned — select Torque Driver to lock it flush!',
+        };
+      }
+      return {
+        newToothPlaced: true,
+        implantSeatPct: 15,
+        anesthesiaNotice:
+          'New 3rd tooth placed in socket! Select Torque Driver and hold on it to lock flush.',
+      };
+    }),
+
+  applyImplantTorque: (deltaSec, targetKind) =>
+    set((state) => {
+      if (state.operationType !== 'tooth_replacement') return {};
+      if (!state.newToothPlaced) {
+        return {
+          anesthesiaNotice: 'Select New Tooth and click the empty right socket to place it first!',
+        };
+      }
+      if (targetKind !== 'new_tooth') {
+        return {
+          anesthesiaNotice: 'Hold Torque Driver directly on the newly placed right tooth to lock it flush.',
+        };
+      }
+      const nextSeat = Math.min(100, Number((state.implantSeatPct + deltaSec * 44).toFixed(1)));
+      if (nextSeat >= 99.9 && !state.operationCompleted) {
+        scheduleCompletionResult();
+      }
+      return {
+        implantSeatPct: nextSeat >= 99.9 ? 100 : nextSeat,
+        anesthesiaNotice:
+          nextSeat >= 99.9
+            ? 'New 3rd tooth locked & sealed flush (100%)! Generating your clinical score...'
+            : `Torquing & seating replacement tooth (${Math.round(nextSeat)}%)...`,
+      };
+    }),
+
+  applyOrthoPasteTooth: (toothIdx) =>
+    set((state) => {
+      if (state.operationType !== 'braces_alignment') return {};
+      if (toothIdx < 0 || toothIdx >= UPPER_TOOTH_COUNT) return {};
+      if (state.orthoPastedTeeth[toothIdx]) return {};
+      const nextPasted = state.orthoPastedTeeth.map((v, i) => (i === toothIdx ? true : v));
+      const count = nextPasted.filter(Boolean).length;
+      return {
+        orthoPastedTeeth: nextPasted,
+        anesthesiaNotice:
+          count >= UPPER_TOOTH_COUNT
+            ? 'Ortho adhesive pasted across all 10 upper teeth! Select Bracket Locks next.'
+            : `Ortho adhesive pasted on ${count}/10 upper teeth...`,
+      };
+    }),
+
+  applyOrthoBracketTooth: (toothIdx) =>
+    set((state) => {
+      if (state.operationType !== 'braces_alignment') return {};
+      if (toothIdx < 0 || toothIdx >= UPPER_TOOTH_COUNT) return {};
+      if (!state.orthoPastedTeeth[toothIdx]) {
+        const now = Date.now();
+        let nextLogs = state.errorLogs;
+        if (now - lastWorkflowWarnTime > 2500) {
+          lastWorkflowWarnTime = now;
+          nextLogs = [
+            ...state.errorLogs,
+            {
+              id: `UNPASTED_BRACKET-${now}`,
+              code: 'UNPASTED_BRACKET',
+              message: 'Placed Bracket Lock on unpasted enamel — paste bonding resin first!',
+              penalty: 10,
+              severity: 'warn',
+              timestamp: now,
+            },
+          ];
+        }
+        return {
+          anesthesiaNotice: 'Paste Ortho Bond Paste onto that tooth & gumline first so the lock adheres!',
+          errorLogs: nextLogs,
+        };
+      }
+      if (state.orthoLocksTeeth[toothIdx]) return {};
+      const nextLocks = state.orthoLocksTeeth.map((v, i) => (i === toothIdx ? true : v));
+      const count = nextLocks.filter(Boolean).length;
+      return {
+        orthoLocksTeeth: nextLocks,
+        anesthesiaNotice:
+          count >= UPPER_TOOTH_COUNT
+            ? 'All 10 Bracket Locks mounted! Select UV Cure to harden the bonding paste.'
+            : `Mounted Bracket Locks on ${count}/10 upper teeth...`,
+      };
+    }),
+
+  applyOrthoUvCure: (deltaSec) =>
+    set((state) => {
+      if (state.operationType !== 'braces_alignment') return {};
+      const locksCount = state.orthoLocksTeeth.filter(Boolean).length;
+      if (locksCount === 0) {
+        return {
+          anesthesiaNotice: 'Mount Bracket Locks on the pasted teeth before curing with UV Light!',
+        };
+      }
+      const cap = Math.round((locksCount / UPPER_TOOTH_COUNT) * 100);
+      if (state.orthoCurePct >= cap && locksCount < UPPER_TOOTH_COUNT) {
+        return {
+          anesthesiaNotice: `Cured mounted brackets (${locksCount}/10) — mount remaining locks to finish curing!`,
+        };
+      }
+      const nextCure = Math.min(cap, Number((state.orthoCurePct + deltaSec * 46).toFixed(1)));
+      const allCured = locksCount === UPPER_TOOTH_COUNT && nextCure >= 99.9;
+      return {
+        orthoCurePct: allCured ? 100 : nextCure,
+        anesthesiaNotice: allCured
+          ? 'All 10 Bracket Locks UV-cured (100%)! Select Archwire and click along the brackets.'
+          : `Light-curing bracket bonding resin (${Math.round(nextCure)}%)...`,
+      };
+    }),
+
+  installOrthoWire: () =>
+    set((state) => {
+      if (state.operationType !== 'braces_alignment') return {};
+      const locksCount = state.orthoLocksTeeth.filter(Boolean).length;
+      if (locksCount < UPPER_TOOTH_COUNT) {
+        return {
+          anesthesiaNotice: `Mount all 10 Bracket Locks (${locksCount}/10) before threading the Archwire!`,
+        };
+      }
+      if (state.orthoCurePct < 80) {
+        return {
+          anesthesiaNotice: `UV Cure the bracket locks to >= 80% (${Math.round(state.orthoCurePct)}%) before threading Archwire!`,
+        };
+      }
+      if (state.orthoWireInstalled) {
+        return {
+          anesthesiaNotice: 'NiTi Archwire already threaded — select Coil Springs to engage alignment force!',
+        };
+      }
+      return {
+        orthoWireInstalled: true,
+        anesthesiaNotice:
+          'Superelastic NiTi Archwire engaged across all 10 brackets! Select Coil Springs to hook inter-tooth springs.',
+      };
+    }),
+
+  applyOrthoSpringSpan: (spanIdx) =>
+    set((state) => {
+      if (state.operationType !== 'braces_alignment') return {};
+      if (!state.orthoWireInstalled) {
+        const now = Date.now();
+        let nextLogs = state.errorLogs;
+        if (now - lastWorkflowWarnTime > 2500) {
+          lastWorkflowWarnTime = now;
+          nextLogs = [
+            ...state.errorLogs,
+            {
+              id: `SPRING_WITHOUT_WIRE-${now}`,
+              code: 'SPRING_WITHOUT_WIRE',
+              message: 'Attempted to attach Coil Springs before threading the NiTi Archwire!',
+              penalty: 10,
+              severity: 'warn',
+              timestamp: now,
+            },
+          ];
+        }
+        return {
+          anesthesiaNotice: 'Thread the NiTi Archwire across the cured brackets before attaching Coil Springs!',
+          errorLogs: nextLogs,
+        };
+      }
+      if (spanIdx < 0 || spanIdx >= UPPER_SPRING_SPAN_COUNT) return {};
+      if (state.orthoSpringSpans[spanIdx]) return {};
+
+      const nextSpans = state.orthoSpringSpans.map((v, i) => (i === spanIdx ? true : v));
+      const count = nextSpans.filter(Boolean).length;
+      const doneAll = count >= UPPER_SPRING_SPAN_COUNT;
+
+      return {
+        orthoSpringSpans: nextSpans,
+        bracesInstalled: doneAll,
+        anesthesiaNotice: doneAll
+          ? `Braces & Springs complete! Realistic alignment duration: ${state.bracesTotalMonths} Months (based on ${ORTHO_CASE_STATS.initialIrregularityMm} mm arch irregularity). Press Play Time-Lapse or Fast-Forward!`
+          : `Attached NiTi Coil Spring (${count}/${UPPER_SPRING_SPAN_COUNT})...`,
+      };
+    }),
+
+  advanceBracesTime: (deltaMonths) =>
+    set((state) => {
+      if (state.operationType !== 'braces_alignment' || !state.bracesInstalled) return {};
+      const nextMonths = Math.min(
+        state.bracesTotalMonths,
+        Math.max(0, Number((state.bracesElapsedMonths + deltaMonths).toFixed(2))),
+      );
+      const reachedFinal = nextMonths >= state.bracesTotalMonths;
+      if (reachedFinal && !state.operationCompleted) {
+        scheduleCompletionResult(1800);
+      }
+      return {
+        bracesElapsedMonths: reachedFinal ? state.bracesTotalMonths : nextMonths,
+        bracesPlaying: reachedFinal ? false : state.bracesPlaying,
+        anesthesiaNotice: reachedFinal
+          ? `Month ${state.bracesTotalMonths} / ${state.bracesTotalMonths} Complete! Full upper arch aligned & retained.`
+          : state.bracesPlaying
+            ? state.anesthesiaNotice
+            : `Orthodontic Progress: Month ${nextMonths.toFixed(1)} of ${state.bracesTotalMonths} (${Math.round(computeOverallAlignmentPct(nextMonths, state.bracesTotalMonths))}% aligned)`,
+      };
+    }),
+
+  setBracesElapsedMonths: (months) =>
+    set((state) => {
+      if (state.operationType !== 'braces_alignment' || !state.bracesInstalled) return {};
+      const clamped = Math.min(state.bracesTotalMonths, Math.max(0, Number(months.toFixed(2))));
+      const reachedFinal = clamped >= state.bracesTotalMonths;
+      if (reachedFinal && !state.operationCompleted) {
+        scheduleCompletionResult(1800);
+      }
+      return {
+        bracesElapsedMonths: reachedFinal ? state.bracesTotalMonths : clamped,
+        bracesPlaying: reachedFinal ? false : state.bracesPlaying,
+        anesthesiaNotice: reachedFinal
+          ? `Month ${state.bracesTotalMonths} / ${state.bracesTotalMonths} Complete! Full upper arch aligned & retained.`
+          : `Inspecting Month ${clamped.toFixed(1)} / ${state.bracesTotalMonths} (${Math.round(computeOverallAlignmentPct(clamped, state.bracesTotalMonths))}% aligned)`,
+      };
+    }),
+
+  toggleBracesPlaying: () =>
+    set((state) => {
+      if (state.operationType !== 'braces_alignment' || !state.bracesInstalled) return {};
+      if (state.bracesElapsedMonths >= state.bracesTotalMonths) {
+        return { bracesElapsedMonths: 0, bracesPlaying: true };
+      }
+      return { bracesPlaying: !state.bracesPlaying };
     }),
 
   completeOperation: () =>
@@ -1287,12 +2050,14 @@ export const useSimStore = create<SimState>((set) => ({
     stopCompletionTimeout();
     lastPrematurePainLogTime = 0;
     lastGumTraumaLogTime = 0;
+    lastToothFlinchTime = 0;
     lastWorkflowWarnTime = 0;
     set((state) => ({
       isDrilling: false,
       isDrawingAnesthesia: false,
       currentDepthMm: 0,
       hoveredLayer: 'none',
+      isToolBlocked: false,
       tremorIndex: 0,
       bleedingOpacity: 0,
       gumBleedingOpacity: 0,
@@ -1319,12 +2084,31 @@ export const useSimStore = create<SimState>((set) => ({
       anesthesiaDurationTotalSec: 0,
       hasAnesthesiaOnsetCompleted: false,
       plaqueCleanedPct: 0,
+      gumBarrierPct: 0,
       gumBarrierApplied: false,
+      gumBarrierSectors: [0, 0, 0, 0, 0],
+      barrierStamps: [],
       whiteningGelPct: 0,
+      whiteningGelSectors: [0, 0, 0, 0],
+      gelStamps: [],
       whiteningProgressPct: 0,
       bondPrepPct: 0,
       fillPct: 0,
       curePct: 0,
+      luxationPct: 0,
+      extractionPct: 0,
+      extractedToothState: 'in_socket',
+      newToothPlaced: false,
+      implantSeatPct: 0,
+      orthoPastedTeeth: Array(UPPER_TOOTH_COUNT).fill(false),
+      orthoLocksTeeth: Array(UPPER_TOOTH_COUNT).fill(false),
+      orthoCurePct: 0,
+      orthoWireInstalled: false,
+      orthoSpringSpans: Array(UPPER_SPRING_SPAN_COUNT).fill(false),
+      bracesInstalled: false,
+      bracesTotalMonths: ORTHO_CASE_STATS.totalMonths,
+      bracesElapsedMonths: 0,
+      bracesPlaying: false,
       operationCompleted: false,
       operationResult: null,
       resetCounter: state.resetCounter + 1,

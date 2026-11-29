@@ -17,6 +17,40 @@ const MODEL_PATH = '/models/molar_case1.glb';
 const OCCLUSAL_TOP_Y = 0.95;
 const CARIES_BRUSH_RADIUS = 0.13;
 
+function isInOcclusalFillZone(pt: THREE.Vector3): boolean {
+  return pt.y >= 0.58 && Math.hypot(pt.x, pt.z - 0.01) <= 0.36;
+}
+
+function isBacksideCutawayZone(
+  meshName: string,
+  localPt: THREE.Vector3,
+  localNormal: THREE.Vector3,
+): boolean {
+  if (
+    meshName === 'Nerve_Bundle' ||
+    meshName === 'Pulp_Chamber' ||
+    meshName === 'Pulp_Vessels' ||
+    meshName === 'Pulp_Veins'
+  ) {
+    return true;
+  }
+  if (meshName === 'Dentin_Layer') {
+    return localPt.z < 0.02 || localNormal.z < -0.2;
+  }
+  if (meshName === 'Enamel_Layer') {
+    const isCutawayWall = localPt.y < 0.625 && localPt.z < -0.072 && localNormal.z < -0.2;
+    const isCutawayCeiling = localPt.z < -0.072 && localNormal.y < -0.25;
+    return isCutawayWall || isCutawayCeiling;
+  }
+  if (meshName === 'Cementum_Layer') {
+    const isCutawayWall =
+      localPt.z < -0.05 && (localNormal.z < -0.2 || Math.abs(localPt.x) < 0.24);
+    const isCutawayCeiling = localPt.z < -0.05 && localNormal.y < -0.25;
+    return isCutawayWall || isCutawayCeiling;
+  }
+  return false;
+}
+
 function classifyMeshName(name: string): ToothLayer {
   if (name === 'Gingiva_Collar') return 'gum';
   if (name.startsWith('Caries_')) return 'caries';
@@ -115,6 +149,7 @@ export function LayeredTooth({ targetRef, normalRef }: LayeredToothProps) {
   const resetCounter = useSimStore((s) => s.resetCounter);
 
   const setDrilling = useSimStore((s) => s.setDrilling);
+  const setToolBlocked = useSimStore((s) => s.setToolBlocked);
   const updateRaycastMetrics = useSimStore((s) => s.updateRaycastMetrics);
   const setCariesProgress = useSimStore((s) => s.setCariesProgress);
   const applySuction = useSimStore((s) => s.applySuction);
@@ -124,6 +159,7 @@ export function LayeredTooth({ targetRef, normalRef }: LayeredToothProps) {
   const applyUvLight = useSimStore((s) => s.applyUvLight);
   const applyEtchBond = useSimStore((s) => s.applyEtchBond);
   const applyCompositeFill = useSimStore((s) => s.applyCompositeFill);
+  const removeCompositeFill = useSimStore((s) => s.removeCompositeFill);
   const triggerGumTrauma = useSimStore((s) => s.triggerGumTrauma);
   const triggerToothTrauma = useSimStore((s) => s.triggerToothTrauma);
   const addToothBleedSite = useSimStore((s) => s.addToothBleedSite);
@@ -531,42 +567,58 @@ export function LayeredTooth({ targetRef, normalRef }: LayeredToothProps) {
       hoveredLayerRef.current !== 'none' &&
       hoveredLayerRef.current !== 'gum'
     ) {
-      excavateHoldSecRef.current += delta;
-      const isPulpOrNerve =
-        hoveredLayerRef.current === 'pulp' || hoveredLayerRef.current === 'nerve';
-      const isExposedTissueTrauma =
-        isPulpOrNerve ||
-        (hoveredLayerRef.current !== 'caries' && excavateHoldSecRef.current >= 0.42);
+      const localData = toLocalPointNormal(targetRef.current, normalRef.current);
+      const isOverCompositeFill =
+        operationType === 'cavity_filling' &&
+        useSimStore.getState().fillPct > 0 &&
+        isInOcclusalFillZone(localData.ptVec);
 
-      if (isExposedTissueTrauma) {
-        const localData = toLocalPointNormal(targetRef.current, normalRef.current);
-        const movedFar =
-          !lastToothBleedSampleRef.current ||
-          localData.ptVec.distanceTo(lastToothBleedSampleRef.current) >= 0.045;
-        let dripPts: [number, number, number][] = [];
-        if (movedFar) {
-          dripPts = traceSurfaceDripPoints(
-            toothMeshesRef.current,
-            targetRef.current,
-            normalRef.current,
-          );
-          lastToothBleedSampleRef.current = localData.ptVec.clone();
+      if (isOverCompositeFill) {
+        excavateHoldSecRef.current = 0;
+        removeCompositeFill(delta);
+      } else {
+        excavateHoldSecRef.current += delta;
+        const isPulpOrNerve =
+          hoveredLayerRef.current === 'pulp' || hoveredLayerRef.current === 'nerve';
+        const holdThreshold =
+          operationType === 'cavity_filling'
+            ? 0.16
+            : hoveredLayerRef.current === 'dentin' || hoveredLayerRef.current === 'cementum'
+              ? 0.28
+              : 0.42;
+        const isExposedTissueTrauma =
+          isPulpOrNerve ||
+          (hoveredLayerRef.current !== 'caries' && excavateHoldSecRef.current >= holdThreshold);
+
+        if (isExposedTissueTrauma) {
+          const movedFar =
+            !lastToothBleedSampleRef.current ||
+            localData.ptVec.distanceTo(lastToothBleedSampleRef.current) >= 0.045;
+          let dripPts: [number, number, number][] = [];
+          if (movedFar) {
+            dripPts = traceSurfaceDripPoints(
+              toothMeshesRef.current,
+              targetRef.current,
+              normalRef.current,
+            );
+            lastToothBleedSampleRef.current = localData.ptVec.clone();
+          }
+          triggerToothTrauma(delta, 'excavator', localData.pt, localData.norm, dripPts);
         }
-        triggerToothTrauma(delta, 'excavator', localData.pt, localData.norm, dripPts);
-      }
 
-      if (isPulpOrNerve) {
-        const now = performance.now();
-        if (now - lastNerveErrorTimeRef.current > 1500) {
-          lastNerveErrorTimeRef.current = now;
-          const p = targetRef.current;
-          logError(
-            'NERVE_CONTACT',
-            'Excavator scraped exposed nerve/pulp! Automatic flinch and bleeding triggered.',
-            25,
-            'critical',
-            [p.x, p.y, p.z],
-          );
+        if (isPulpOrNerve) {
+          const now = performance.now();
+          if (now - lastNerveErrorTimeRef.current > 1500) {
+            lastNerveErrorTimeRef.current = now;
+            const p = targetRef.current;
+            logError(
+              'NERVE_CONTACT',
+              'Excavator scraped exposed nerve/pulp! Automatic flinch and bleeding triggered.',
+              25,
+              'critical',
+              [p.x, p.y, p.z],
+            );
+          }
         }
       }
     }
@@ -652,12 +704,14 @@ export function LayeredTooth({ targetRef, normalRef }: LayeredToothProps) {
 
     if (isDrilling && activeTool === 'gingival_barrier' && hoveredLayerRef.current !== 'none') {
       tickOperationAnesthesia(delta * 0.45);
-      applyGingivalBarrier();
+      const localData = toLocalPointNormal(targetRef.current, normalRef.current);
+      applyGingivalBarrier(localData.pt, hoveredLayerRef.current, delta);
     }
 
     if (isDrilling && activeTool === 'whitening_gel' && hoveredLayerRef.current !== 'none') {
       tickOperationAnesthesia(delta * 0.65);
-      applyWhiteningGel(delta);
+      const localData = toLocalPointNormal(targetRef.current, normalRef.current);
+      applyWhiteningGel(localData.pt, hoveredLayerRef.current, delta);
     }
 
     if (isDrilling && activeTool === 'uv_light' && hoveredLayerRef.current !== 'none') {
@@ -686,20 +740,13 @@ export function LayeredTooth({ targetRef, normalRef }: LayeredToothProps) {
     }
   });
 
-  const handleRaycast = (e: ThreeEvent<PointerEvent>, allowErode: boolean) => {
+  const handleRaycast = (e: ThreeEvent<PointerEvent>, allowErode: boolean): boolean => {
     const visibleHits = e.intersections.filter((hit) => hit.object.visible);
-    if (visibleHits.length === 0) return;
+    if (visibleHits.length === 0) return false;
 
     if (e.buttons === 1) {
       e.stopPropagation();
     }
-
-    isOverFluidRef.current = visibleHits.some(
-      (hit) => hit.object.name === 'Blood_Pool' || hit.object.name === 'Pus_Pool',
-    );
-    rayHasNerveRef.current = visibleHits.some(
-      (hit) => hit.object.name === 'Nerve_Bundle' || hit.object.name === 'Pulp_Chamber',
-    );
 
     const frontDist = visibleHits[0].distance;
     const cariesHit = visibleHits.find(
@@ -711,9 +758,36 @@ export function LayeredTooth({ targetRef, normalRef }: LayeredToothProps) {
     const primaryHit = cariesHit ?? nonFluidHit ?? visibleHits[0];
 
     const point = primaryHit.point;
+    const grp = toothGroupRef.current;
+    const localPt = grp ? grp.worldToLocal(point.clone()) : point.clone();
+    const localNormal = primaryHit.face
+      ? primaryHit.face.normal.clone().normalize()
+      : new THREE.Vector3(0, 1, 0);
+
+    if (isBacksideCutawayZone(primaryHit.object.name, localPt, localNormal)) {
+      hoveredLayerRef.current = 'none';
+      isOverFluidRef.current = false;
+      rayHasNerveRef.current = false;
+      lastCursorRef.current = null;
+      drillPenetrationMmRef.current = 0;
+      excavateHoldSecRef.current = 0;
+      setToolBlocked(true);
+      updateRaycastMetrics(0, 'none', 0);
+      return true;
+    }
+
+    setToolBlocked(false);
+
+    isOverFluidRef.current = visibleHits.some(
+      (hit) => hit.object.name === 'Blood_Pool' || hit.object.name === 'Pus_Pool',
+    );
+    rayHasNerveRef.current = visibleHits.some(
+      (hit) => hit.object.name === 'Nerve_Bundle' || hit.object.name === 'Pulp_Chamber',
+    );
+
     targetRef.current.copy(point);
     if (primaryHit.face) {
-      normalRef.current.copy(primaryHit.face.normal).normalize();
+      normalRef.current.copy(localNormal);
     }
 
     let cursorDelta = 0;
@@ -747,6 +821,7 @@ export function LayeredTooth({ targetRef, normalRef }: LayeredToothProps) {
     ) {
       erodeCariesAtPoint(point, baseLayer === 'caries' ? primaryHit.object.name : undefined);
     }
+    return false;
   };
 
   const handlePointerDown = (e: ThreeEvent<PointerEvent>) => {
@@ -758,9 +833,15 @@ export function LayeredTooth({ targetRef, normalRef }: LayeredToothProps) {
     if (visibleHits.length === 0) return;
 
     e.stopPropagation();
+    const isBlocked = handleRaycast(e, true);
+    if (isBlocked) {
+      setDrilling(false);
+      setToolBlocked(true, 'Anatomical nerve & pulp cutaway is view-only — tools cannot be used here.');
+      return;
+    }
+
     setDrilling(true);
     excavateHoldSecRef.current = 0;
-    handleRaycast(e, true);
 
     if (activeTool === 'syringe') {
       const hitGum = visibleHits.some((hit) => hit.object.name === 'Gingiva_Collar');
@@ -786,8 +867,16 @@ export function LayeredTooth({ targetRef, normalRef }: LayeredToothProps) {
       hoveredLayerRef.current !== 'none'
     ) {
       tickOperationAnesthesia(0.01);
-      if (hoveredLayerRef.current === 'pulp' || hoveredLayerRef.current === 'nerve') {
-        const localData = toLocalPointNormal(targetRef.current, normalRef.current);
+      const localData = toLocalPointNormal(targetRef.current, normalRef.current);
+      const isOverCompositeFill =
+        activeTool === 'excavator' &&
+        operationType === 'cavity_filling' &&
+        useSimStore.getState().fillPct > 0 &&
+        isInOcclusalFillZone(localData.ptVec);
+
+      if (isOverCompositeFill) {
+        removeCompositeFill(0.06);
+      } else if (hoveredLayerRef.current === 'pulp' || hoveredLayerRef.current === 'nerve') {
         const dripPts = traceSurfaceDripPoints(
           toothMeshesRef.current,
           targetRef.current,
@@ -805,10 +894,12 @@ export function LayeredTooth({ targetRef, normalRef }: LayeredToothProps) {
       applyProphyPolish(0.02);
     } else if (activeTool === 'gingival_barrier' && hoveredLayerRef.current !== 'none') {
       tickOperationAnesthesia(0.01);
-      applyGingivalBarrier();
+      const localData = toLocalPointNormal(targetRef.current, normalRef.current);
+      applyGingivalBarrier(localData.pt, hoveredLayerRef.current, 0.06);
     } else if (activeTool === 'whitening_gel' && hoveredLayerRef.current !== 'none') {
       tickOperationAnesthesia(0.01);
-      applyWhiteningGel(0.02);
+      const localData = toLocalPointNormal(targetRef.current, normalRef.current);
+      applyWhiteningGel(localData.pt, hoveredLayerRef.current, 0.04);
     } else if (activeTool === 'uv_light' && hoveredLayerRef.current !== 'none') {
       tickOperationAnesthesia(0.01);
       applyUvLight(0.02, hoveredLayerRef.current);
@@ -839,7 +930,10 @@ export function LayeredTooth({ targetRef, normalRef }: LayeredToothProps) {
 
   const handlePointerMove = (e: ThreeEvent<PointerEvent>) => {
     if (!activeTool) return;
-    handleRaycast(e, isDrilling);
+    const isBlocked = handleRaycast(e, isDrilling);
+    if (isBlocked && isDrilling) {
+      setDrilling(false);
+    }
   };
 
   const handlePointerOut = () => {
@@ -850,6 +944,7 @@ export function LayeredTooth({ targetRef, normalRef }: LayeredToothProps) {
     excavateHoldSecRef.current = 0;
     lastGumBleedSampleRef.current = null;
     lastToothBleedSampleRef.current = null;
+    setToolBlocked(false);
     updateRaycastMetrics(0, 'none', 0);
   };
 

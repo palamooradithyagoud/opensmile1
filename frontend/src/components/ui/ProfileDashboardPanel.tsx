@@ -1,5 +1,14 @@
 import { useEffect, useId, useState } from 'react';
-import { type OperationType, useSimStore } from '../../store/useSimStore';
+import {
+  type ExtractedToothState,
+  type OperationType,
+  useSimStore,
+} from '../../store/useSimStore';
+import {
+  UPPER_SPRING_SPAN_COUNT,
+  UPPER_TOOTH_COUNT,
+  computeOverallAlignmentPct,
+} from '../sim/orthoBiometrics';
 import {
   getSavedVideos,
   getSimAttempts,
@@ -16,6 +25,8 @@ const OP_META: Array<{ id: OperationType; label: string }> = [
   { id: 'cavity_removal', label: 'Cavity Removal' },
   { id: 'teeth_whitening', label: 'Teeth Whitening' },
   { id: 'cavity_filling', label: 'Cavity Filling' },
+  { id: 'tooth_replacement', label: 'Tooth Replacement' },
+  { id: 'braces_alignment', label: 'Braces & Alignment' },
 ];
 
 const GRADE_PRIORITY: Record<SimAttemptRecord['grade'], number> = {
@@ -26,19 +37,55 @@ const GRADE_PRIORITY: Record<SimAttemptRecord['grade'], number> = {
   'Needs Review': 1,
 };
 
-function getOpProgressPct(
-  op: OperationType,
-  cariesRemainingPct: number,
-  whiteningProgressPct: number,
-  curePct: number,
-): number {
+interface OpProgressMetrics {
+  cariesRemainingPct: number;
+  whiteningProgressPct: number;
+  curePct: number;
+  luxationPct: number;
+  extractionPct: number;
+  extractedToothState: ExtractedToothState;
+  newToothPlaced: boolean;
+  implantSeatPct: number;
+  orthoPastedCount: number;
+  orthoLocksCount: number;
+  orthoCurePct: number;
+  orthoWireInstalled: boolean;
+  orthoSpringCount: number;
+  bracesInstalled: boolean;
+  bracesElapsedMonths: number;
+  bracesTotalMonths: number;
+}
+
+function getOpProgressPct(op: OperationType, m: OpProgressMetrics): number {
   if (op === 'cavity_removal') {
-    return Math.round(Math.max(0, Math.min(100, 100 - cariesRemainingPct)));
+    return Math.round(Math.max(0, Math.min(100, 100 - m.cariesRemainingPct)));
   }
   if (op === 'teeth_whitening') {
-    return Math.round(Math.max(0, Math.min(100, whiteningProgressPct)));
+    return Math.round(Math.max(0, Math.min(100, m.whiteningProgressPct)));
   }
-  return Math.round(Math.max(0, Math.min(100, curePct)));
+  if (op === 'cavity_filling') {
+    return Math.round(Math.max(0, Math.min(100, m.curePct)));
+  }
+  if (op === 'tooth_replacement') {
+    const pct =
+      (m.luxationPct / 100) * 20 +
+      (m.extractionPct / 100) * 25 +
+      (m.extractedToothState === 'in_tray' ? 15 : 0) +
+      (m.newToothPlaced ? 15 : 0) +
+      (m.implantSeatPct / 100) * 25;
+    return Math.round(Math.max(0, Math.min(100, pct)));
+  }
+  const alignPct = m.bracesInstalled
+    ? computeOverallAlignmentPct(m.bracesElapsedMonths, m.bracesTotalMonths)
+    : 0;
+  const orthoPct =
+    (m.orthoPastedCount / UPPER_TOOTH_COUNT) * 15 +
+    (m.orthoLocksCount / UPPER_TOOTH_COUNT) * 20 +
+    (m.orthoCurePct / 100) * 10 +
+    (m.orthoWireInstalled ? 15 : 0) +
+    (m.orthoSpringCount / UPPER_SPRING_SPAN_COUNT) * 10 +
+    (alignPct / 100) * 30;
+  return Math.round(Math.max(0, Math.min(100, orthoPct)));
 }
 
 function getOpLabel(op: OperationType): string {
@@ -310,6 +357,19 @@ export function ProfileDashboardPanel({ onNavigateTab }: ProfileDashboardPanelPr
   const cariesRemainingPct = useSimStore((s) => s.cariesRemainingPct);
   const whiteningProgressPct = useSimStore((s) => s.whiteningProgressPct);
   const curePct = useSimStore((s) => s.curePct);
+  const luxationPct = useSimStore((s) => s.luxationPct);
+  const extractionPct = useSimStore((s) => s.extractionPct);
+  const extractedToothState = useSimStore((s) => s.extractedToothState);
+  const newToothPlaced = useSimStore((s) => s.newToothPlaced);
+  const implantSeatPct = useSimStore((s) => s.implantSeatPct);
+  const orthoPastedTeeth = useSimStore((s) => s.orthoPastedTeeth);
+  const orthoLocksTeeth = useSimStore((s) => s.orthoLocksTeeth);
+  const orthoCurePct = useSimStore((s) => s.orthoCurePct);
+  const orthoWireInstalled = useSimStore((s) => s.orthoWireInstalled);
+  const orthoSpringSpans = useSimStore((s) => s.orthoSpringSpans);
+  const bracesInstalled = useSimStore((s) => s.bracesInstalled);
+  const bracesElapsedMonths = useSimStore((s) => s.bracesElapsedMonths);
+  const bracesTotalMonths = useSimStore((s) => s.bracesTotalMonths);
   const errorLogs = useSimStore((s) => s.errorLogs);
 
   useEffect(() => {
@@ -374,12 +434,24 @@ export function ProfileDashboardPanel({ onNavigateTab }: ProfileDashboardPanelPr
       : 0;
 
   const activeOpLabel = getOpLabel(operationType);
-  const liveProgressPct = getOpProgressPct(
-    operationType,
+  const liveProgressPct = getOpProgressPct(operationType, {
     cariesRemainingPct,
     whiteningProgressPct,
     curePct,
-  );
+    luxationPct,
+    extractionPct,
+    extractedToothState,
+    newToothPlaced,
+    implantSeatPct,
+    orthoPastedCount: orthoPastedTeeth.filter(Boolean).length,
+    orthoLocksCount: orthoLocksTeeth.filter(Boolean).length,
+    orthoCurePct,
+    orthoWireInstalled,
+    orthoSpringCount: orthoSpringSpans.filter(Boolean).length,
+    bracesInstalled,
+    bracesElapsedMonths,
+    bracesTotalMonths,
+  });
   const dosePct = Math.max(0, Math.min(100, (administeredDoseMl / 2.5) * 100));
 
   return (
@@ -462,7 +534,7 @@ export function ProfileDashboardPanel({ onNavigateTab }: ProfileDashboardPanelPr
               <div className="space-y-3">
                 <h3 className="text-sm font-bold text-slate-900">Module Mastery</h3>
 
-                <div className="space-y-2.5">
+                <div className="space-y-2">
                   {OP_META.map((op) => {
                     const opRuns = attempts.filter((a) => a.operation === op.id);
                     const bestRun =
