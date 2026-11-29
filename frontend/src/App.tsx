@@ -13,6 +13,7 @@ import { SimPreview } from './pages/SimPreview';
 import LanyardBadge from './components/ui/LanyardBadge';
 import { ToothNavbar } from './components/ui/ToothNavbar';
 import { FreeCoursesView } from './components/FreeCoursesView';
+import { ProfileDashboardPanel } from './components/ui/ProfileDashboardPanel';
 
 const HERO_IMAGE = '/hero-tooth.png';
 
@@ -1317,7 +1318,7 @@ function OpenSmilePillNavbar({
       {/* Interactive OpenSmile Lanyard Badge Profile Modal */}
       {profileOpen && (
         <div
-          className="fixed inset-0 z-[120] bg-[#fafafa]"
+          className="fixed inset-0 z-[120] overflow-y-auto overflow-x-hidden bg-[#fafafa]"
           style={{
             backgroundImage: 'radial-gradient(#d4d4d8 1px, transparent 1px)',
             backgroundSize: '20px 20px',
@@ -1326,7 +1327,7 @@ function OpenSmilePillNavbar({
           aria-modal="true"
           aria-label="OpenSmile Student Lanyard Profile"
         >
-          <div className="absolute left-4 top-4 z-20 flex items-center gap-2">
+          <div className="fixed left-4 top-4 z-30 flex items-center gap-2">
             <button
               type="button"
               onClick={() => setProfileOpen(false)}
@@ -1347,21 +1348,47 @@ function OpenSmilePillNavbar({
             </button>
           </div>
 
-          <LanyardBadge
-            align="right"
-            strapText="opensmile"
-            strapLabel="OPENSMILE"
-            strapColor="#1447E6"
-            strapInkColor="#DBEAFE"
-            inkColor="#1E40AF"
-            cardColor="#FFFFFF"
-            title="OpenSmile"
-            subtitle="Dental Education Portal · 2026"
-            name="OpenSmile Student"
-            role="BDS Clinical Student"
-            institution="OpenSmile Dental Institute"
-            height="100svh"
-          />
+          {/* Mobile/Tablet compact interactive ID badge */}
+          <div className="lg:hidden pt-16">
+            <LanyardBadge
+              align="center"
+              cardWidth={210}
+              strapText="opensmile"
+              strapLabel="OPENSMILE"
+              strapColor="#1447E6"
+              strapInkColor="#DBEAFE"
+              inkColor="#1E40AF"
+              cardColor="#FFFFFF"
+              title="OpenSmile"
+              subtitle="Dental Education Portal · 2026"
+              name="OpenSmile Student"
+              role="BDS Clinical Student"
+              institution="OpenSmile Dental Institute"
+              height="390px"
+            />
+          </div>
+
+          {/* Left Workspace: Student Simulation Analytics (top) & Saved Videos (bottom) */}
+          <ProfileDashboardPanel onNavigateTab={handleLinkClick} />
+
+          {/* Desktop Right-Corner Hanging Interactive ID Badge */}
+          <div className="hidden lg:block fixed inset-0 z-20 pointer-events-none">
+            <LanyardBadge
+              align="right"
+              strapText="opensmile"
+              strapLabel="OPENSMILE"
+              strapColor="#1447E6"
+              strapInkColor="#DBEAFE"
+              inkColor="#1E40AF"
+              cardColor="#FFFFFF"
+              title="OpenSmile"
+              subtitle="Dental Education Portal · 2026"
+              name="OpenSmile Student"
+              role="BDS Clinical Student"
+              institution="OpenSmile Dental Institute"
+              height="100svh"
+            />
+          </div>
         </div>
       )}
     </>

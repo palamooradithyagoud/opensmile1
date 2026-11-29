@@ -388,7 +388,7 @@ export default function LanyardBadge({
       pts = [];
       links = [];
       const spread = Math.min(W * 0.16, cw * 0.55);
-      const rightMargin = Math.max(spread + 44, cw * 0.72);
+      const rightMargin = Math.max(spread + 64, cw * 0.82);
       const cx = align === "right" ? Math.max(W / 2, W - rightMargin) : W / 2;
       const top = -sw * 2;
       const bY = Math.max(
@@ -957,7 +957,7 @@ export default function LanyardBadge({
   return (
     <section
       ref={rootRef}
-      className={"relative w-full overflow-hidden select-none " + className}
+      className={"pointer-events-none relative w-full overflow-hidden select-none " + className}
       style={{ height }}
     >
       <canvas
@@ -985,7 +985,7 @@ export default function LanyardBadge({
           }
         }}
         aria-pressed={showBack}
-        className="absolute left-0 top-0 outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+        className="pointer-events-auto absolute left-0 top-0 outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
         style={{
           width: cw,
           height: ch + ringR + clipH,
@@ -1039,8 +1039,8 @@ export default function LanyardBadge({
           type="button"
           onClick={() => flipRef.current()}
           aria-pressed={showBack}
-          className={`absolute z-10 inline-flex items-center gap-2 rounded-full border border-neutral-200 bg-white/90 px-4 py-2 text-sm font-medium text-neutral-900 shadow-sm backdrop-blur transition-colors hover:bg-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
-            align === "right" ? "left-4 top-16" : "right-4 top-4"
+          className={`pointer-events-auto absolute z-10 inline-flex items-center gap-2 rounded-full border border-neutral-200 bg-white/90 px-4 py-2 text-sm font-medium text-neutral-900 shadow-sm backdrop-blur transition-colors hover:bg-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+            align === "right" ? "left-4 top-16 sm:left-[188px] sm:top-4" : "right-4 top-4"
           }`}
         >
           <svg
