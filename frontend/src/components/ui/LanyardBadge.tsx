@@ -20,10 +20,14 @@ export interface LanyardBadgeProps {
   title?: string;
   /** Built-in front: the line under the title. */
   subtitle?: string;
-  /** Built-in back: the wearer's name. */
+  /** Built-in back/front: the wearer's name. */
   name?: string;
-  /** Built-in back: the wearer's role. */
+  /** Built-in back/front: the wearer's role. */
   role?: string;
+  /** Built-in card: the wearer's college or institution. */
+  institution?: string;
+  /** Optional initial student portrait URL. */
+  photoUrl?: string;
   /** Script line printed along the strap. */
   strapText?: string;
   /** Condensed label printed along the strap, between the script lines. */
@@ -42,6 +46,8 @@ export interface LanyardBadgeProps {
   cardWidth?: number;
   /** Root height. A definite length — never a percentage. */
   height?: string;
+  /** Horizontal placement inside container: centered or anchored in the top-right corner. */
+  align?: "center" | "right"
   /** Extra root class names. */
   className?: string;
 }
@@ -280,25 +286,38 @@ export default function LanyardBadge({
   title = "OpenSmile",
   subtitle = "Dental Education Portal · 2026",
   name = "OpenSmile Student",
-  role = "BDS Clinical Member",
+  role = "BDS Clinical Student",
+  institution = "OpenSmile Dental Institute",
+  photoUrl,
   strapText = "opensmile",
   strapLabel = "OPENSMILE",
-  strapColor = "#1D4ED8",
+  strapColor = "#1447E6",
   strapInkColor = "#DBEAFE",
   inkColor = "#1E40AF",
-  cardColor = "#EFF6FF",
+  cardColor = "#FFFFFF",
   flipButton = true,
   cardWidth = 240,
   height = "100svh",
+  align = "center",
   className = "",
 }: LanyardBadgeProps) {
   const rootRef = React.useRef<HTMLElement | null>(null);
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
   const cardRef = React.useRef<HTMLDivElement | null>(null);
   const innerRef = React.useRef<HTMLDivElement | null>(null);
+  const photoInputRef = React.useRef<HTMLInputElement | null>(null);
   const reduced = usePrefersReducedMotion();
   const flipRef = React.useRef<() => void>(() => {});
   const [showBack, setShowBack] = React.useState(false);
+  const [customPhoto, setCustomPhoto] = React.useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    try {
+      return window.localStorage.getItem("opensmile_student_photo");
+    } catch {
+      return null;
+    }
+  });
+  const resolvedPhoto = customPhoto ?? photoUrl ?? null;
   const backRef = React.useRef(showBack);
   backRef.current = showBack;
 
@@ -368,8 +387,9 @@ export default function LanyardBadge({
 
       pts = [];
       links = [];
-      const cx = W / 2;
       const spread = Math.min(W * 0.16, cw * 0.55);
+      const rightMargin = Math.max(spread + 44, cw * 0.72);
+      const cx = align === "right" ? Math.max(W / 2, W - rightMargin) : W / 2;
       const top = -sw * 2;
       const bY = Math.max(
         H * 0.16,
@@ -406,9 +426,10 @@ export default function LanyardBadge({
           solve(pts, links, ITER);
         }
       } else {
-        pts[iC].x += cw * 0.55;
-        pts[iC].px = pts[iC].x - 2;
-        spin.v = 5;
+        const dir = align === "right" ? -1 : 1;
+        pts[iC].x += dir * cw * 0.48;
+        pts[iC].px = pts[iC].x - dir * 2;
+        spin.v = dir * 5;
       }
     };
 
@@ -543,6 +564,7 @@ export default function LanyardBadge({
     flipRef.current = flip;
     const onDown = (e: PointerEvent) => {
       if (e.button > 0) return;
+      if ((e.target as HTMLElement | null)?.closest("[data-badge-action]")) return;
       const [x, y] = local(e);
       const T = pts[iT];
       drag = {
@@ -631,7 +653,7 @@ export default function LanyardBadge({
       card.removeEventListener("pointerup", onUp);
       card.removeEventListener("pointercancel", onUp);
     };
-  }, [reduced, cw, ch, ringR, clipH, lookKey]);
+  }, [reduced, cw, ch, ringR, clipH, lookKey, align]);
 
   const face: React.CSSProperties = {
     position: "absolute",
@@ -672,51 +694,159 @@ export default function LanyardBadge({
   );
   const s = cw / 240;
 
+  const handlePhotoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        setCustomPhoto(reader.result);
+        try {
+          window.localStorage.setItem("opensmile_student_photo", reader.result);
+        } catch {
+          // Ignore storage quota errors
+        }
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
   const defaultFront = (
-    <div className="relative h-full w-full" style={{ background: cardColor, color: inkColor }}>
-      <Ornament
-        className="absolute"
-        style={{ width: 300 * s, right: -130 * s, top: 100 * s, maxWidth: "none", opacity: 0.72 }}
+    <div
+      className="relative h-full w-full flex flex-col"
+      style={{
+        background: cardColor,
+        color: "#0f172a",
+        padding: `${26 * s}px ${14 * s}px ${10 * s}px`,
+      }}
+    >
+      {/* Hidden input for uploading a student ID portrait */}
+      <input
+        ref={photoInputRef}
+        type="file"
+        accept="image/*"
+        data-badge-action="input"
+        onChange={handlePhotoChange}
+        className="hidden"
       />
-      <Ornament
-        className="absolute"
-        style={{ width: 210 * s, left: -40 * s, bottom: -70 * s, maxWidth: "none", opacity: 0.58 }}
-      />
-      <Arrow
-        className="absolute"
+
+      {/* Top Cobalt-Blue Student Image Box */}
+      <div
+        className="relative w-full overflow-hidden flex items-center justify-center shrink-0"
         style={{
-          width: 14 * s,
-          height: 250 * s,
-          left: 26 * s,
-          top: 110 * s,
-          transform: "rotate(-14deg)",
-          maxWidth: "none",
+          height: 166 * s,
+          borderRadius: 12 * s,
+          background: strapColor,
         }}
-      />
-      <div className="absolute" style={{ left: 22 * s, top: 34 * s, right: 22 * s }}>
-        <div
+      >
+        <button
+          type="button"
+          data-badge-action="upload"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            photoInputRef.current?.click();
+          }}
+          title="Upload student photo"
+          aria-label="Upload student photo"
+          className="absolute z-10 flex items-center justify-center rounded-full text-white/90 hover:text-white hover:bg-white/15 transition-colors"
           style={{
-            fontFamily: DISPLAY,
+            top: 7 * s,
+            left: 7 * s,
+            width: 24 * s,
+            height: 24 * s,
+          }}
+        >
+          <svg
+            width={15 * s}
+            height={15 * s}
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.2"
+            strokeLinecap="round"
+            aria-hidden="true"
+          >
+            <path d="M12 5v14M5 12h14" />
+          </svg>
+        </button>
+
+        {resolvedPhoto ? (
+          <img
+            src={resolvedPhoto}
+            alt={name}
+            className="h-full w-full object-cover pointer-events-none select-none"
+            draggable={false}
+          />
+        ) : (
+          <svg
+            width={82 * s}
+            height={82 * s}
+            viewBox="0 0 80 80"
+            fill="none"
+            className="text-white pointer-events-none"
+            aria-hidden="true"
+          >
+            <circle cx="40" cy="40" r="35" fill="rgba(255,255,255,0.12)" />
+            <circle cx="40" cy="30" r="13" fill="currentColor" />
+            <path
+              d="M18 65c2.2-12 11.4-19 22-19s19.8 7 22 19"
+              fill="currentColor"
+            />
+          </svg>
+        )}
+      </div>
+
+      {/* Middle Student Identity: Name, Role & Institution */}
+      <div style={{ padding: `${14 * s}px ${4 * s}px 0` }}>
+        <div
+          className="truncate"
+          style={{
             fontWeight: 700,
-            fontSize: 25 * s,
-            lineHeight: 1,
-            textTransform: "uppercase",
-            letterSpacing: "0.01em",
+            fontSize: 18 * s,
+            lineHeight: 1.18,
+            color: "#0f172a",
+            letterSpacing: "-0.01em",
           }}
         >
-          {title}
+          {name}
         </div>
         <div
+          className="truncate"
           style={{
-            fontSize: 6.5 * s,
-            marginTop: 6 * s,
-            letterSpacing: "0.18em",
-            textTransform: "uppercase",
-            opacity: 0.85,
+            fontSize: 11.5 * s,
+            fontWeight: 500,
+            marginTop: 3 * s,
+            color: "#64748b",
           }}
         >
-          {subtitle}
+          {role}
         </div>
+        <div
+          className="truncate"
+          style={{
+            fontSize: 11.5 * s,
+            fontWeight: 500,
+            marginTop: 2 * s,
+            color: "#64748b",
+          }}
+        >
+          {institution}
+        </div>
+      </div>
+
+      {/* Bottom Footer Hint */}
+      <div
+        className="mt-auto text-center"
+        style={{
+          borderTop: "1px solid #e2e8f0",
+          paddingTop: 8 * s,
+          fontSize: 10.5 * s,
+          fontWeight: 500,
+          color: "#94a3b8",
+        }}
+      >
+        Tap to flip
       </div>
     </div>
   );
@@ -734,21 +864,46 @@ export default function LanyardBadge({
           maxWidth: "none",
         }}
       />
-      <div className="absolute" style={{ left: 22 * s, top: 70 * s, color: strapColor }}>
-        <Ornament style={{ width: 26 * s, color: inkColor }} />
-        <div
-          style={{
-            width: 16 * s,
-            height: 2 * s,
-            background: strapColor,
-            margin: 14 * s + "px 0 " + 8 * s + "px",
-          }}
-        />
+      <div className="absolute" style={{ left: 22 * s, top: 44 * s, right: 20 * s, color: strapColor }}>
         <div
           style={{
             fontFamily: DISPLAY,
             fontWeight: 700,
-            fontSize: 17 * s,
+            fontSize: 22 * s,
+            lineHeight: 1,
+            textTransform: "uppercase",
+            letterSpacing: "0.01em",
+            color: inkColor,
+          }}
+        >
+          {title}
+        </div>
+        <div
+          style={{
+            fontSize: 6.5 * s,
+            marginTop: 4 * s,
+            letterSpacing: "0.16em",
+            textTransform: "uppercase",
+            color: inkColor,
+            opacity: 0.75,
+          }}
+        >
+          {subtitle}
+        </div>
+        <div
+          style={{
+            width: 18 * s,
+            height: 2 * s,
+            background: strapColor,
+            margin: `${12 * s}px 0 ${10 * s}px`,
+          }}
+        />
+        <div
+          className="truncate"
+          style={{
+            fontFamily: DISPLAY,
+            fontWeight: 700,
+            fontSize: 15 * s,
             lineHeight: 1.05,
             textTransform: "uppercase",
           }}
@@ -756,15 +911,16 @@ export default function LanyardBadge({
           {name}
         </div>
         <div
+          className="truncate"
           style={{
-            fontSize: 7 * s,
+            fontSize: 7.5 * s,
             marginTop: 3 * s,
-            letterSpacing: "0.14em",
+            letterSpacing: "0.12em",
             textTransform: "uppercase",
-            opacity: 0.75,
+            opacity: 0.78,
           }}
         >
-          {role}
+          {institution}
         </div>
       </div>
       <div
@@ -773,7 +929,7 @@ export default function LanyardBadge({
           left: 0,
           right: 0,
           bottom: 0,
-          height: "44%",
+          height: "42%",
           background: strapColor,
           borderTopLeftRadius: 40 * s,
           color: cardColor,
@@ -883,7 +1039,9 @@ export default function LanyardBadge({
           type="button"
           onClick={() => flipRef.current()}
           aria-pressed={showBack}
-          className="absolute right-4 top-4 z-10 inline-flex items-center gap-2 rounded-full border border-neutral-200 bg-white/90 px-4 py-2 text-sm font-medium text-neutral-900 shadow-sm backdrop-blur transition-colors hover:bg-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+          className={`absolute z-10 inline-flex items-center gap-2 rounded-full border border-neutral-200 bg-white/90 px-4 py-2 text-sm font-medium text-neutral-900 shadow-sm backdrop-blur transition-colors hover:bg-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+            align === "right" ? "left-4 top-16" : "right-4 top-4"
+          }`}
         >
           <svg
             viewBox="0 0 24 24"

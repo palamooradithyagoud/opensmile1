@@ -1348,16 +1348,18 @@ function OpenSmilePillNavbar({
           </div>
 
           <LanyardBadge
+            align="right"
             strapText="opensmile"
             strapLabel="OPENSMILE"
-            strapColor="#1D4ED8"
+            strapColor="#1447E6"
             strapInkColor="#DBEAFE"
             inkColor="#1E40AF"
-            cardColor="#EFF6FF"
+            cardColor="#FFFFFF"
             title="OpenSmile"
             subtitle="Dental Education Portal · 2026"
             name="OpenSmile Student"
-            role="BDS Clinical Member"
+            role="BDS Clinical Student"
+            institution="OpenSmile Dental Institute"
             height="100svh"
           />
         </div>
