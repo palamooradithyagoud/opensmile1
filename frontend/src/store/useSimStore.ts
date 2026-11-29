@@ -5,6 +5,7 @@ import {
   UPPER_TOOTH_COUNT,
   computeOverallAlignmentPct,
 } from '../components/sim/orthoBiometrics';
+import { recordSimAttempt } from '../utils/studentProfileStorage';
 
 export type OperationType =
   | 'cavity_removal'
@@ -1749,6 +1750,9 @@ export const useSimStore = create<SimState>((set) => ({
     set((state) => {
       stopCompletionTimeout();
       const summary = evaluateOperationResult(state);
+      if (!state.operationCompleted) {
+        recordSimAttempt(summary);
+      }
       return {
         operationCompleted: true,
         operationResult: summary,
