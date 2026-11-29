@@ -28,6 +28,14 @@ export const SHORT_TOOL_LABELS: Record<ArcInstrumentId, string> = {
   uv_light: 'UV Light',
   etch_bond: 'Etch/Bond',
   composite_applicator: 'Composite',
+  elevator: 'Elevator',
+  forceps: 'Forceps',
+  new_tooth: 'New Tooth',
+  implant_driver: 'Driver',
+  ortho_paste: 'Bond Paste',
+  bracket_lock: 'Locks',
+  archwire: 'Archwire',
+  ortho_spring: 'Springs',
 };
 
 function DentalInstrumentGraphic({ id }: { id: ArcInstrumentId }) {
@@ -135,6 +143,84 @@ function DentalInstrumentGraphic({ id }: { id: ArcInstrumentId }) {
         </svg>
       );
 
+    case 'elevator':
+      return (
+        <svg width="26" height="26" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <path d="M7 25 14 18" stroke="currentColor" strokeWidth="4.2" strokeLinecap="round" />
+          <path d="M14 18 22.5 9.5" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" />
+          <path d="M21.5 8.5c2.2-2.2 4.5-2.6 5.5-1.5s-.2 3.3-2.5 5.2" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
+        </svg>
+      );
+    case 'forceps':
+      return (
+        <svg width="26" height="26" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <path d="M7 25c3.5-4 6.5-7 9-9.5M11.5 27c3.2-3.8 5.2-6.8 6-9.5" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" />
+          <circle cx="17" cy="14.5" r="2" fill="currentColor" />
+          <path d="M18.5 13c2.8-2.8 5.5-4.5 7.5-3.2M17 16c2.6-2 4.8-2.2 6.8-4.5" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" />
+        </svg>
+      );
+    case 'new_tooth':
+      return (
+        <svg width="26" height="26" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <path
+            d="M10.5 7.2c1.8 0 3.3 1.2 5.5 1.2s3.7-1.2 5.5-1.2c3 0 4.6 2.6 4 6.2-.5 3.1-1.9 5.3-2.4 9-.4 2.5-1.3 4.2-2.5 4.2s-2-2.2-2.6-4.7c-.4-1.7-1-2.5-2-2.5s-1.6.8-2 2.5c-.6 2.5-1.4 4.7-2.6 4.7s-2.1-1.7-2.5-4.2c-.5-3.7-1.9-5.9-2.4-9-.6-3.6 1-6.2 4-6.2Z"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinejoin="round"
+          />
+          <path d="M21 5.5v4M19 7.5h4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+        </svg>
+      );
+    case 'implant_driver':
+      return (
+        <svg width="26" height="26" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <path d="M7 11.5h15.5" stroke="currentColor" strokeWidth="3.4" strokeLinecap="round" />
+          <circle cx="22.5" cy="11.5" r="3" stroke="currentColor" strokeWidth="2" />
+          <path d="M22.5 14.5v8.5" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" />
+          <path d="M20.8 23h3.4l-.8 3.5h-1.8L20.8 23Z" fill="currentColor" />
+        </svg>
+      );
+    case 'ortho_paste':
+      return (
+        <svg width="26" height="26" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <path d="M7 25 18 14" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" />
+          <path d="M18 14 23.5 8.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+          <circle cx="25.5" cy="6.5" r="2.6" fill="currentColor" opacity="0.85" />
+          <path d="M22 25c2.2 0 4-1.5 4-3.2 0-1.6-1.8-2.6-4-2.6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" opacity="0.5" />
+        </svg>
+      );
+    case 'bracket_lock':
+      return (
+        <svg width="26" height="26" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <rect x="8.5" y="8.5" width="15" height="15" rx="2.5" stroke="currentColor" strokeWidth="2" />
+          <line x1="16" y1="8.5" x2="16" y2="23.5" stroke="currentColor" strokeWidth="1.8" />
+          <line x1="6" y1="16" x2="26" y2="16" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+          <rect x="12" y="12" width="8" height="8" rx="1" fill="currentColor" opacity="0.32" />
+        </svg>
+      );
+    case 'archwire':
+      return (
+        <svg width="26" height="26" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <path d="M5 10c0 11 4.5 16 11 16s11-5 11-16" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
+          <circle cx="7.5" cy="17.5" r="2" fill="currentColor" />
+          <circle cx="16" cy="26" r="2.2" fill="currentColor" />
+          <circle cx="24.5" cy="17.5" r="2" fill="currentColor" />
+        </svg>
+      );
+    case 'ortho_spring':
+      return (
+        <svg width="26" height="26" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <path
+            d="M5.5 16h3l2-5 2.5 10 2.5-10 2.5 10 2.5-10 2 5h3.5"
+            stroke="currentColor"
+            strokeWidth="2.1"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <circle cx="5.5" cy="16" r="1.8" fill="currentColor" />
+          <circle cx="26.5" cy="16" r="1.8" fill="currentColor" />
+        </svg>
+      );
     case 'composite_applicator':
     default:
       return (

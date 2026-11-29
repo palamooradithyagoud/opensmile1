@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
+import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import { MAX_SYRINGE_ML, useSimStore } from '../../store/useSimStore';
+import { applyToothVertexShading, buildSolidMolarAssets } from './solidToothGeometry';
 
 interface HandpieceProps {
   targetRef: React.MutableRefObject<THREE.Vector3>;
@@ -9,19 +11,42 @@ interface HandpieceProps {
 }
 
 const DEFAULT_UP = new THREE.Vector3(0, 1, 0);
+const MODEL_PATH = '/models/molar_case1.glb';
 
 export function Handpiece({ targetRef, normalRef }: HandpieceProps) {
+  const gltf = useGLTF(MODEL_PATH);
   const operationType = useSimStore((s) => s.operationType);
   const activeTool = useSimStore((s) => s.activeTool);
   const isDrilling = useSimStore((s) => s.isDrilling);
+  const isToolBlocked = useSimStore((s) => s.isToolBlocked);
   const syringeDoseMl = useSimStore((s) => s.syringeDoseMl);
+  const gumBarrierPct = useSimStore((s) => s.gumBarrierPct);
+  const newToothPlaced = useSimStore((s) => s.newToothPlaced);
 
   const groupRef = useRef<THREE.Group>(null);
   const burRef = useRef<THREE.Mesh>(null);
   const prophyCupRef = useRef<THREE.Mesh>(null);
+  const driverRef = useRef<THREE.Mesh>(null);
   const desiredQuat = useRef(new THREE.Quaternion());
   const desiredPos = useRef(new THREE.Vector3());
   const ledTarget = useMemo(() => new THREE.Object3D(), []);
+
+  const { heldCrownGeo, heldRootsGeo } = useMemo(() => {
+    const assets = buildSolidMolarAssets(gltf.scene);
+    applyToothVertexShading(assets.crownGeo, '#f5efe6', '#d8cdb8', '#dbd0bc', false);
+    assets.cariesGeo.dispose();
+    return {
+      heldCrownGeo: assets.crownGeo,
+      heldRootsGeo: assets.rootsGeo,
+    };
+  }, [gltf.scene]);
+
+  useEffect(() => {
+    return () => {
+      heldCrownGeo.dispose();
+      heldRootsGeo.dispose();
+    };
+  }, [heldCrownGeo, heldRootsGeo]);
 
   useEffect(() => {
     const group = groupRef.current;
@@ -30,10 +55,10 @@ export function Handpiece({ targetRef, normalRef }: HandpieceProps) {
     group.traverse((obj) => {
       obj.raycast = () => {};
     });
-  }, [activeTool, operationType]);
+  }, [activeTool, operationType, newToothPlaced]);
 
   useFrame((state, delta) => {
-    if (!activeTool) return;
+    if (!activeTool || isToolBlocked) return;
     const group = groupRef.current;
     if (!group) return;
 
@@ -52,9 +77,11 @@ export function Handpiece({ targetRef, normalRef }: HandpieceProps) {
     desiredPos.current.set(target.x + vibX, target.y + (isDrilling ? 0.01 : 0.06), target.z + vibZ);
     group.position.lerp(desiredPos.current, Math.min(1, delta * 22));
 
-    const tiltedNormal = normal
-      .lerp(new THREE.Vector3(0.18, 0.94, 0.28).normalize(), 0.55)
-      .normalize();
+    const biasDir =
+      operationType === 'braces_alignment'
+        ? new THREE.Vector3(0.16, -0.34, 0.92).normalize()
+        : new THREE.Vector3(0.18, 0.94, 0.28).normalize();
+    const tiltedNormal = normal.lerp(biasDir, 0.55).normalize();
     desiredQuat.current.setFromUnitVectors(DEFAULT_UP, tiltedNormal);
     group.quaternion.slerp(desiredQuat.current, Math.min(1, delta * 18));
 
@@ -67,15 +94,22 @@ export function Handpiece({ targetRef, normalRef }: HandpieceProps) {
       const spinSpeed = isDrilling ? 22 : 3;
       prophyCupRef.current.rotation.y += delta * spinSpeed;
     }
+
+    if (driverRef.current && activeTool === 'implant_driver') {
+      const spinSpeed = isDrilling ? 28 : 4;
+      driverRef.current.rotation.y += delta * spinSpeed;
+    }
   });
 
   if (!activeTool) return null;
 
   const fillRatio = Math.max(0, Math.min(1, syringeDoseMl / MAX_SYRINGE_ML));
   const liquidHeight = 0.44 * fillRatio;
+  const barrierResinRatio = Math.max(0.15, 1 - (gumBarrierPct / 100) * 0.85);
+  const barrierResinHeight = 0.42 * barrierResinRatio;
 
   return (
-    <group ref={groupRef} position={[0, 0.72, 0]} scale={0.78}>
+    <group ref={groupRef} position={[0, 0.72, 0]} scale={0.78} visible={!isToolBlocked}>
       <primitive object={ledTarget} position={[0, 0, 0]} />
       <spotLight
         position={[0.12, 0.36, 0.06]}
@@ -210,17 +244,51 @@ export function Handpiece({ targetRef, normalRef }: HandpieceProps) {
 
       {activeTool === 'gingival_barrier' && (
         <group>
-          <mesh position={[0, 0.12, 0]} castShadow>
-            <cylinderGeometry args={[0.014, 0.008, 0.24, 12]} />
-            <meshStandardMaterial color="#0284c7" metalness={0.45} roughness={0.3} />
+          {/* Fine curved black micro-cannula dispensing tip */}
+          <mesh position={[0.012, 0.1, 0]} rotation={[0, 0, -0.14]} castShadow>
+            <cylinderGeometry args={[0.011, 0.005, 0.22, 12]} />
+            <meshStandardMaterial color="#0f172a" metalness={0.5} roughness={0.32} />
           </mesh>
-          <mesh position={[0, 0.48, 0]} castShadow>
-            <cylinderGeometry args={[0.052, 0.046, 0.5, 18]} />
-            <meshPhysicalMaterial color="#38bdf8" roughness={0.22} clearcoat={0.7} />
+          {/* Blue luer-lock hub */}
+          <mesh position={[0.028, 0.23, 0]} castShadow>
+            <cylinderGeometry args={[0.026, 0.018, 0.06, 14]} />
+            <meshStandardMaterial color="#0284c7" roughness={0.32} />
           </mesh>
-          <mesh position={[0, 0.82, 0]} castShadow>
-            <cylinderGeometry args={[0.022, 0.022, 0.26, 14]} />
-            <meshStandardMaterial color="#f8fafc" roughness={0.4} />
+          {/* Translucent resin syringe barrel */}
+          <mesh position={[0.028, 0.5, 0]} castShadow>
+            <cylinderGeometry args={[0.052, 0.048, 0.48, 18]} />
+            <meshPhysicalMaterial
+              color="#e0f2fe"
+              roughness={0.14}
+              clearcoat={0.85}
+              transparent
+              opacity={0.38}
+              depthWrite={false}
+            />
+          </mesh>
+          {/* Blue liquid dam resin inside barrel */}
+          <mesh position={[0.028, 0.28 + barrierResinHeight / 2, 0]}>
+            <cylinderGeometry args={[0.041, 0.039, barrierResinHeight, 16]} />
+            <meshPhysicalMaterial
+              color="#0ea5e9"
+              emissive="#0369a1"
+              emissiveIntensity={0.22}
+              roughness={0.18}
+              clearcoat={0.85}
+            />
+          </mesh>
+          {/* Moving plunger stopper & rod */}
+          <mesh position={[0.028, 0.29 + barrierResinHeight, 0]}>
+            <cylinderGeometry args={[0.043, 0.043, 0.028, 16]} />
+            <meshStandardMaterial color="#0f172a" roughness={0.6} />
+          </mesh>
+          <mesh position={[0.028, 0.5 + barrierResinHeight, 0]} castShadow>
+            <cylinderGeometry args={[0.018, 0.018, 0.4, 14]} />
+            <meshStandardMaterial color="#f8fafc" roughness={0.35} />
+          </mesh>
+          <mesh position={[0.028, 0.71 + barrierResinHeight, 0]} castShadow>
+            <cylinderGeometry args={[0.048, 0.048, 0.022, 16]} />
+            <meshStandardMaterial color="#0284c7" roughness={0.35} />
           </mesh>
         </group>
       )}
@@ -320,6 +388,202 @@ export function Handpiece({ targetRef, normalRef }: HandpieceProps) {
           <mesh position={[0.3, 0.54, 0]} rotation={[0, 0, -0.68]} castShadow>
             <cylinderGeometry args={[0.036, 0.036, 0.7, 18]} />
             <meshStandardMaterial color="#f59e0b" metalness={0.45} roughness={0.35} />
+          </mesh>
+        </group>
+      )}
+
+      {activeTool === 'elevator' && (
+        <group>
+          {/* Gouged luxating surgical blade + angled shank + knurled grip handle */}
+          <mesh position={[0, 0.055, 0]} rotation={[0.14, 0, 0]} castShadow>
+            <cylinderGeometry args={[0.022, 0.01, 0.13, 14]} />
+            <meshStandardMaterial color="#f1f5f9" metalness={0.95} roughness={0.14} />
+          </mesh>
+          <mesh position={[0.035, 0.21, 0]} rotation={[0, 0, -0.22]} castShadow>
+            <cylinderGeometry args={[0.016, 0.014, 0.28, 14]} />
+            <meshStandardMaterial color="#cbd5e1" metalness={0.92} roughness={0.2} />
+          </mesh>
+          <mesh position={[0.12, 0.38, 0]} rotation={[0, 0, -0.42]} castShadow>
+            <cylinderGeometry args={[0.036, 0.024, 0.12, 16]} />
+            <meshStandardMaterial color="#0284c7" metalness={0.62} roughness={0.28} />
+          </mesh>
+          <mesh position={[0.27, 0.58, 0]} rotation={[0, 0, -0.56]} castShadow>
+            <cylinderGeometry args={[0.048, 0.044, 0.44, 8]} />
+            <meshStandardMaterial color="#334155" metalness={0.55} roughness={0.38} />
+          </mesh>
+        </group>
+      )}
+
+      {activeTool === 'forceps' && (
+        <group>
+          {/* Dual opposing anatomical beaks + hinged box-lock joint + split forceps handles */}
+          <mesh position={[-0.024, 0.06, 0]} rotation={[0, 0, -0.18]} castShadow>
+            <cylinderGeometry args={[0.016, 0.011, 0.13, 12]} />
+            <meshStandardMaterial color="#f8fafc" metalness={0.95} roughness={0.15} />
+          </mesh>
+          <mesh position={[0.024, 0.06, 0]} rotation={[0, 0, 0.18]} castShadow>
+            <cylinderGeometry args={[0.016, 0.011, 0.13, 12]} />
+            <meshStandardMaterial color="#f8fafc" metalness={0.95} roughness={0.15} />
+          </mesh>
+          <mesh position={[0.015, 0.19, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow>
+            <cylinderGeometry args={[0.036, 0.036, 0.035, 18]} />
+            <meshStandardMaterial color="#cbd5e1" metalness={0.92} roughness={0.22} />
+          </mesh>
+          <mesh position={[0.18, 0.44, 0.028]} rotation={[0.08, 0, -0.58]} castShadow>
+            <cylinderGeometry args={[0.022, 0.026, 0.54, 14]} />
+            <meshStandardMaterial color="#94a3b8" metalness={0.88} roughness={0.26} />
+          </mesh>
+          <mesh position={[0.22, 0.46, -0.028]} rotation={[-0.08, 0, -0.64]} castShadow>
+            <cylinderGeometry args={[0.022, 0.026, 0.54, 14]} />
+            <meshStandardMaterial color="#64748b" metalness={0.88} roughness={0.28} />
+          </mesh>
+        </group>
+      )}
+
+      {activeTool === 'new_tooth' && (
+        <group>
+          {/* Pristine 3rd replacement molar on sterile blue insertion carrier */}
+          {!newToothPlaced && (
+            <group position={[0, 0.02, 0]} scale={0.44}>
+              <mesh geometry={heldCrownGeo} castShadow>
+                <meshPhysicalMaterial
+                  color="#ffffff"
+                  vertexColors
+                  roughness={0.16}
+                  clearcoat={0.92}
+                  clearcoatRoughness={0.1}
+                  ior={1.55}
+                  side={THREE.DoubleSide}
+                />
+              </mesh>
+              <mesh position={[0, -0.18, 0]} castShadow>
+                <cylinderGeometry args={[0.13, 0.08, 0.34, 18]} />
+                <meshStandardMaterial color="#cbd5e1" metalness={0.86} roughness={0.26} />
+              </mesh>
+              <mesh geometry={heldRootsGeo} visible={false} />
+            </group>
+          )}
+          <mesh position={[0, 0.2, 0]} rotation={[Math.PI / 2, 0, 0]}>
+            <torusGeometry args={[0.048, 0.007, 10, 24]} />
+            <meshBasicMaterial color="#38bdf8" />
+          </mesh>
+          <mesh position={[0, 0.29, 0]} castShadow>
+            <cylinderGeometry args={[0.02, 0.026, 0.16, 16]} />
+            <meshStandardMaterial color="#0284c7" metalness={0.65} roughness={0.25} />
+          </mesh>
+          <mesh position={[0.18, 0.51, 0]} rotation={[0, 0, -0.62]} castShadow>
+            <cylinderGeometry args={[0.028, 0.03, 0.46, 16]} />
+            <meshStandardMaterial color="#1e293b" metalness={0.55} roughness={0.35} />
+          </mesh>
+        </group>
+      )}
+
+      {activeTool === 'implant_driver' && (
+        <group>
+          {/* Spinning gold-TiN hex driver bit + stainless rotary chuck + calibrated torque arm */}
+          <mesh ref={driverRef} position={[0, 0.08, 0]} castShadow>
+            <cylinderGeometry args={[0.02, 0.013, 0.16, 6]} />
+            <meshStandardMaterial color="#f59e0b" metalness={0.85} roughness={0.2} />
+          </mesh>
+          <mesh position={[0, 0.22, 0]} castShadow>
+            <cylinderGeometry args={[0.05, 0.04, 0.12, 18]} />
+            <meshStandardMaterial color="#cbd5e1" metalness={0.92} roughness={0.22} />
+          </mesh>
+          <mesh position={[0.04, 0.33, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow>
+            <cylinderGeometry args={[0.058, 0.058, 0.07, 20]} />
+            <meshStandardMaterial color="#475569" metalness={0.82} roughness={0.26} />
+          </mesh>
+          <mesh position={[0.3, 0.44, 0]} rotation={[0, 0, -1.16]} castShadow>
+            <cylinderGeometry args={[0.028, 0.024, 0.54, 16]} />
+            <meshStandardMaterial color="#0284c7" metalness={0.68} roughness={0.26} />
+          </mesh>
+          <mesh position={[0.54, 0.53, 0]} rotation={[0, 0, -1.16]} castShadow>
+            <cylinderGeometry args={[0.034, 0.034, 0.14, 16]} />
+            <meshStandardMaterial color="#0f172a" metalness={0.45} roughness={0.45} />
+          </mesh>
+        </group>
+      )}
+
+      {activeTool === 'ortho_paste' && (
+        <group>
+          {/* Micro-brush tip + translucent ortho adhesive syringe barrel */}
+          <mesh position={[0, 0.04, 0]} castShadow>
+            <sphereGeometry args={[0.022, 12, 10]} />
+            <meshStandardMaterial color="#e0f2fe" roughness={0.25} />
+          </mesh>
+          <mesh position={[0.02, 0.19, 0]} rotation={[0, 0, -0.16]} castShadow>
+            <cylinderGeometry args={[0.014, 0.011, 0.28, 14]} />
+            <meshStandardMaterial color="#cbd5e1" metalness={0.85} roughness={0.22} />
+          </mesh>
+          <mesh position={[0.2, 0.48, 0]} rotation={[0, 0, -0.54]} castShadow>
+            <cylinderGeometry args={[0.038, 0.032, 0.52, 16]} />
+            <meshStandardMaterial color="#38bdf8" metalness={0.25} roughness={0.32} />
+          </mesh>
+          <mesh position={[0.37, 0.72, 0]} rotation={[0, 0, -0.54]} castShadow>
+            <cylinderGeometry args={[0.02, 0.02, 0.24, 14]} />
+            <meshStandardMaterial color="#f8fafc" roughness={0.35} />
+          </mesh>
+        </group>
+      )}
+
+      {activeTool === 'bracket_lock' && (
+        <group>
+          {/* Miniature stainless bracket gripped inside precision Mathieu ortho tweezers */}
+          <mesh position={[0, 0.02, 0]} castShadow>
+            <boxGeometry args={[0.052, 0.046, 0.016]} />
+            <meshStandardMaterial color="#f1f5f9" metalness={0.95} roughness={0.14} />
+          </mesh>
+          <mesh position={[-0.016, 0.14, 0]} rotation={[0, 0, -0.14]} castShadow>
+            <cylinderGeometry args={[0.011, 0.007, 0.22, 12]} />
+            <meshStandardMaterial color="#cbd5e1" metalness={0.92} roughness={0.18} />
+          </mesh>
+          <mesh position={[0.022, 0.14, 0]} rotation={[0, 0, 0.12]} castShadow>
+            <cylinderGeometry args={[0.011, 0.007, 0.22, 12]} />
+            <meshStandardMaterial color="#cbd5e1" metalness={0.92} roughness={0.18} />
+          </mesh>
+          <mesh position={[0.2, 0.45, 0]} rotation={[0, 0, -0.56]} castShadow>
+            <cylinderGeometry args={[0.026, 0.032, 0.56, 16]} />
+            <meshStandardMaterial color="#475569" metalness={0.84} roughness={0.24} />
+          </mesh>
+        </group>
+      )}
+
+      {activeTool === 'archwire' && (
+        <group>
+          {/* Wire-threading Weingart plier holding curved superelastic NiTi archwire segment */}
+          <mesh position={[0, 0.03, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow>
+            <torusGeometry args={[0.14, 0.009, 10, 28, Math.PI * 0.9]} />
+            <meshStandardMaterial color="#e2e8f0" metalness={0.96} roughness={0.12} />
+          </mesh>
+          <mesh position={[0.01, 0.18, 0]} rotation={[0, 0, -0.15]} castShadow>
+            <cylinderGeometry args={[0.024, 0.016, 0.28, 14]} />
+            <meshStandardMaterial color="#94a3b8" metalness={0.92} roughness={0.2} />
+          </mesh>
+          <mesh position={[0.21, 0.46, 0]} rotation={[0, 0, -0.58]} castShadow>
+            <cylinderGeometry args={[0.032, 0.026, 0.52, 16]} />
+            <meshStandardMaterial color="#0284c7" metalness={0.58} roughness={0.3} />
+          </mesh>
+        </group>
+      )}
+
+      {activeTool === 'ortho_spring' && (
+        <group>
+          {/* Orthodontic coil-spring placer scaler + gleaming coiled titanium spring tip */}
+          <mesh position={[0, 0.035, 0]} rotation={[0, 0, Math.PI / 2]} castShadow>
+            <cylinderGeometry args={[0.022, 0.022, 0.14, 14]} />
+            <meshStandardMaterial color="#e2e8f0" metalness={0.94} roughness={0.16} />
+          </mesh>
+          <mesh position={[0, 0.035, 0]} rotation={[Math.PI / 2, 0, 0]}>
+            <torusGeometry args={[0.028, 0.005, 8, 18]} />
+            <meshBasicMaterial color="#38bdf8" />
+          </mesh>
+          <mesh position={[0.03, 0.2, 0]} rotation={[0, 0, -0.22]} castShadow>
+            <cylinderGeometry args={[0.014, 0.011, 0.3, 12]} />
+            <meshStandardMaterial color="#cbd5e1" metalness={0.9} roughness={0.2} />
+          </mesh>
+          <mesh position={[0.24, 0.5, 0]} rotation={[0, 0, -0.58]} castShadow>
+            <cylinderGeometry args={[0.034, 0.03, 0.54, 16]} />
+            <meshStandardMaterial color="#0f172a" metalness={0.62} roughness={0.34} />
           </mesh>
         </group>
       )}

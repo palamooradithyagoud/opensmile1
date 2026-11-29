@@ -11,6 +11,9 @@ interface AnesthesiaBottleProps {
 const BOTTLE_POS: [number, number, number] = [-1.08, -0.35, 0.24];
 
 export function AnesthesiaBottle({ targetRef, normalRef }: AnesthesiaBottleProps) {
+  const operationType = useSimStore((s) => s.operationType);
+  const bottlePos: [number, number, number] =
+    operationType === 'tooth_replacement' ? [-1.06, -0.34, 0.28] : BOTTLE_POS;
   const hasAnesthesiaBottle = useSimStore((s) => s.hasAnesthesiaBottle);
   const activeTool = useSimStore((s) => s.activeTool);
   const bottleRemainingMl = useSimStore((s) => s.bottleRemainingMl);
@@ -58,7 +61,7 @@ export function AnesthesiaBottle({ targetRef, normalRef }: AnesthesiaBottleProps
   const syringeFull = syringeDoseMl >= MAX_SYRINGE_ML;
 
   const updateBottleTarget = (e: ThreeEvent<PointerEvent>) => {
-    targetRef.current.set(BOTTLE_POS[0], BOTTLE_POS[1] + 0.34, BOTTLE_POS[2]);
+    targetRef.current.set(bottlePos[0], bottlePos[1] + 0.34, bottlePos[2]);
     normalRef.current.set(0, 1, 0);
     updateRaycastMetrics(0, 'none', 0);
     if (e.buttons === 1) e.stopPropagation();
@@ -87,7 +90,7 @@ export function AnesthesiaBottle({ targetRef, normalRef }: AnesthesiaBottleProps
 
   return (
     <group
-      position={BOTTLE_POS}
+      position={bottlePos}
       onPointerDown={handlePointerDown}
       onPointerUp={handlePointerUp}
       onPointerLeave={handlePointerUp}

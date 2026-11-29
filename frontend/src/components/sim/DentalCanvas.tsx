@@ -1,9 +1,12 @@
-import { Suspense, useRef } from 'react';
+import { Suspense, useEffect, useRef } from 'react';
 import { Canvas, useThree } from '@react-three/fiber';
 import { ContactShadows, Environment, Lightformer, OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
 import { useSimStore } from '../../store/useSimStore';
 import { LayeredTooth } from './LayeredTooth';
+import { Op4ToothReplacementScene } from './Op4ToothReplacementScene';
+import { Op5UpperJawBracesScene } from './Op5UpperJawBracesScene';
+import { SurgicalTray } from './SurgicalTray';
 import { Handpiece } from './Handpiece';
 import { ParticleEffects } from './ParticleEffects';
 import { AnesthesiaBottle } from './AnesthesiaBottle';
@@ -11,10 +14,31 @@ import { AnesthesiaBottle } from './AnesthesiaBottle';
 function ControlsRig() {
   const { camera, gl } = useThree();
   const activeTool = useSimStore((s) => s.activeTool);
+  const operationType = useSimStore((s) => s.operationType);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const controlsRef = useRef<any>(null);
   const canOrbit = activeTool === null;
+
+  useEffect(() => {
+    const controls = controlsRef.current;
+    if (operationType === 'braces_alignment') {
+      camera.position.set(0, 0.22, 3.18);
+      if (controls) {
+        controls.target.set(0, 0.08, 0);
+        controls.update();
+      }
+    } else {
+      camera.position.set(0.24, 1.66, 2.95);
+      if (controls) {
+        controls.target.set(0, -0.02, 0);
+        controls.update();
+      }
+    }
+  }, [operationType, camera]);
 
   return (
     <OrbitControls
+      ref={controlsRef}
       makeDefault
       args={[camera, gl.domElement]}
       domElement={gl.domElement}
@@ -42,6 +66,7 @@ function ControlsRig() {
 }
 
 export function DentalCanvas() {
+  const operationType = useSimStore((s) => s.operationType);
   const targetRef = useRef(new THREE.Vector3(0, 0.55, 0));
   const normalRef = useRef(new THREE.Vector3(0, 1, 0));
 
@@ -107,8 +132,19 @@ export function DentalCanvas() {
         </Environment>
 
         <Suspense fallback={null}>
-          <LayeredTooth targetRef={targetRef} normalRef={normalRef} />
-          <AnesthesiaBottle targetRef={targetRef} normalRef={normalRef} />
+          {operationType === 'tooth_replacement' ? (
+            <>
+              <Op4ToothReplacementScene targetRef={targetRef} normalRef={normalRef} />
+              <SurgicalTray targetRef={targetRef} normalRef={normalRef} />
+            </>
+          ) : operationType === 'braces_alignment' ? (
+            <Op5UpperJawBracesScene targetRef={targetRef} normalRef={normalRef} />
+          ) : (
+            <LayeredTooth targetRef={targetRef} normalRef={normalRef} />
+          )}
+          {operationType !== 'braces_alignment' && (
+            <AnesthesiaBottle targetRef={targetRef} normalRef={normalRef} />
+          )}
           <Handpiece targetRef={targetRef} normalRef={normalRef} />
           <ParticleEffects targetRef={targetRef} />
           <ContactShadows
