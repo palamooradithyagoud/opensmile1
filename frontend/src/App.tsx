@@ -13,6 +13,7 @@ import { SimPreview } from './pages/SimPreview';
 import LanyardBadge from './components/ui/LanyardBadge';
 import { ToothNavbar } from './components/ui/ToothNavbar';
 import { FreeCoursesView } from './components/FreeCoursesView';
+import { AiMentorDrawer } from './components/mentor/AiMentorDrawer';
 import { ProfileDashboardPanel } from './components/ui/ProfileDashboardPanel';
 
 const HERO_IMAGE = '/hero-tooth.png';
@@ -492,6 +493,7 @@ function DentalRoadmap({
   const [learningSession, setLearningSession] = useState<LearningSession | null>(null);
   const [activeGame, setActiveGame] = useState<string | null>(null);
   const [comingSoonPractice, setComingSoonPractice] = useState<{ label: string; unitId: number } | null>(null);
+  const [mentorQuery, setMentorQuery] = useState<string | undefined>(undefined);
   const [headerVisible, setHeaderVisible] = useState(false);
   const [revealedStages, setRevealedStages] = useState<Record<string, boolean>>({});
 
@@ -842,9 +844,18 @@ function DentalRoadmap({
               'opacity 560ms cubic-bezier(0.16, 1, 0.3, 1), transform 620ms cubic-bezier(0.16, 1, 0.3, 1)',
           }}
         >
-          <span className="inline-flex items-center px-3 py-1 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-600 text-xs font-semibold mb-2">
-            BDS · Dental-Only Syllabus
-          </span>
+          <div className="flex flex-wrap items-center gap-2 mb-2">
+            <span className="inline-flex items-center px-3 py-1 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-600 text-xs font-semibold">
+              BDS · Dental-Only Syllabus
+            </span>
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-50 border border-blue-200 text-blue-700 text-xs font-semibold">
+              <span className="relative flex h-2 w-2">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75"></span>
+                <span className="relative inline-flex rounded-full h-2 w-2 bg-blue-600"></span>
+              </span>
+              AI Mentor Online (Bottom Right)
+            </span>
+          </div>
           <h1 className="text-2xl sm:text-3xl md:text-4xl font-bold text-neutral-900 tracking-tight">
             Dental Subjects &amp; Major Topics Roadmap
           </h1>
@@ -1105,28 +1116,50 @@ function DentalRoadmap({
                       const isFocused = activeUnit?.focusedTopic === topic;
 
                       return (
-                        <button
+                        <div
                           key={topicKey}
-                          type="button"
-                          onClick={() => toggleTopic(topicKey)}
-                          className={`w-full flex items-center gap-3 text-left px-2 py-1.5 rounded-lg transition-colors ${isFocused ? 'bg-neutral-100' : 'hover:bg-neutral-50'
-                            }`}
+                          className={`w-full flex items-center justify-between gap-3 px-2 py-1.5 rounded-lg transition-colors group ${
+                            isFocused ? 'bg-neutral-100' : 'hover:bg-neutral-50'
+                          }`}
                         >
-                          <span
-                            className={`min-w-[2.4rem] px-1.5 py-0.5 rounded-md border text-xs font-bold text-center tabular-nums transition-colors ${isDone
-                              ? `${theme.badgeBg} border-transparent text-white`
-                              : 'bg-white border-neutral-300 text-neutral-800'
-                              }`}
+                          <button
+                            type="button"
+                            onClick={() => toggleTopic(topicKey)}
+                            className="flex-1 flex items-center gap-3 text-left min-w-0"
                           >
-                            {subject.id}.{idx + 1}
-                          </span>
-                          <span
-                            className={`text-sm leading-snug ${isDone ? 'line-through text-neutral-400' : 'text-neutral-900'
+                            <span
+                              className={`min-w-[2.4rem] px-1.5 py-0.5 rounded-md border text-xs font-bold text-center tabular-nums transition-colors ${
+                                isDone
+                                  ? `${theme.badgeBg} border-transparent text-white`
+                                  : 'bg-white border-neutral-300 text-neutral-800'
                               }`}
+                            >
+                              {subject.id}.{idx + 1}
+                            </span>
+                            <span
+                              className={`text-sm leading-snug truncate ${
+                                isDone ? 'line-through text-neutral-400' : 'text-neutral-900'
+                              }`}
+                            >
+                              {topic}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setMentorQuery(
+                                `Dr. Smile, please provide a comprehensive clinical tutorial on the BDS topic "${topic}" from ${subject.title}. Include normal anatomy/histology, clinical relevance, common exam questions, and practical tips.`
+                              );
+                            }}
+                            className="opacity-0 group-hover:opacity-100 px-2 py-1 rounded-md bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-700 text-[11px] font-semibold transition-all shrink-0 flex items-center gap-1 shadow-xs"
+                            title="Ask AI BDS Mentor about this topic"
                           >
-                            {topic}
-                          </span>
-                        </button>
+                            <span>🤖</span>
+                            <span>Ask Mentor</span>
+                          </button>
+                        </div>
                       );
                     })}
 
@@ -1272,6 +1305,12 @@ function DentalRoadmap({
           </div>
         </div>
       )}
+
+      {/* AI Clinical Dental Mentor floating on bottom right */}
+      <AiMentorDrawer
+        currentSubjectId={activeUnit?.unitId}
+        initialTopicQuery={mentorQuery}
+      />
     </div>
   );
 }

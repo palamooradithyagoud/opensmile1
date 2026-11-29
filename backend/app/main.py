@@ -10,7 +10,7 @@ import httpx
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -385,3 +385,81 @@ def list_simulator_attempts(user_id: str, db: Session = Depends(get_db)) -> dict
             for row in rows
         ],
     }
+
+
+class MentorMessage(BaseModel):
+    role: str
+    content: str
+
+
+class MentorChatRequest(BaseModel):
+    messages: list[MentorMessage]
+    model: str = "openai/gpt-oss-120b"
+    stream: bool = True
+
+
+GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
+
+
+@app.post("/api/v1/mentor/chat")
+async def mentor_chat(payload: MentorChatRequest):
+    api_key = os.getenv("GROQ_API_KEY", GROQ_API_KEY)
+    if not api_key:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="GROQ_API_KEY is not configured on the backend server.",
+        )
+
+    groq_payload = {
+        "model": payload.model,
+        "messages": [m.model_dump() for m in payload.messages],
+        "temperature": 0.2,
+        "max_tokens": 800,
+        "stream": payload.stream,
+    }
+
+    client = httpx.AsyncClient(timeout=60.0)
+
+    if payload.stream:
+        async def stream_groq():
+            try:
+                async with client.stream(
+                    "POST",
+                    "https://api.groq.com/openai/v1/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {api_key}",
+                        "Content-Type": "application/json",
+                    },
+                    json=groq_payload,
+                ) as response:
+                    if response.status_code != 200:
+                        err_content = await response.aread()
+                        yield f"data: {err_content.decode()}\n\n".encode()
+                        return
+                    async for chunk in response.aiter_bytes():
+                        yield chunk
+            finally:
+                await client.aclose()
+
+        return StreamingResponse(
+            stream_groq(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+            },
+        )
+    else:
+        try:
+            res = await client.post(
+                "https://api.groq.com/openai/v1/chat/completions",
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                    "Content-Type": "application/json",
+                },
+                json=groq_payload,
+            )
+            return res.json()
+        finally:
+            await client.aclose()
+
