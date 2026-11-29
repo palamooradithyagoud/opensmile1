@@ -2363,8 +2363,8 @@ function LandingPage({ onLogin }: { onLogin: () => void }) {
 
 export function App() {
   const [isLoggedIn, setIsLoggedIn] = useState(false);
-  const [portalTab, setPortalTab] = useState('Home');
-  const [lastPortalTab, setLastPortalTab] = useState('Home');
+  const [portalTab, setPortalTab] = useState('Roadmaps');
+  const [lastPortalTab, setLastPortalTab] = useState('Roadmaps');
   const [roadmapResetKey, setRoadmapResetKey] = useState(0);
   const [hidePortalNavbar, setHidePortalNavbar] = useState(false);
 
@@ -2372,7 +2372,7 @@ export function App() {
     <>
       {isLoggedIn ? (
         <div
-          className={portalTab === 'Simulators' ? 'min-h-screen bg-[#18181b]' : 'min-h-screen'}
+          className={portalTab === 'Simulators' ? 'relative min-h-screen bg-[#18181b]' : 'relative min-h-screen'}
           style={
             portalTab === 'Simulators'
               ? undefined
@@ -2397,8 +2397,8 @@ export function App() {
               }}
               onSignOut={() => {
                 setIsLoggedIn(false);
-                setPortalTab('Home');
-                setLastPortalTab('Home');
+                setPortalTab('Roadmaps');
+                setLastPortalTab('Roadmaps');
                 setHidePortalNavbar(false);
                 window.scrollTo({ top: 0 });
               }}
@@ -2425,7 +2425,8 @@ export function App() {
         <LandingPage
           onLogin={() => {
             setIsLoggedIn(true);
-            setPortalTab('Home');
+            setPortalTab('Roadmaps');
+            setLastPortalTab('Roadmaps');
             window.scrollTo({ top: 0 });
           }}
         />

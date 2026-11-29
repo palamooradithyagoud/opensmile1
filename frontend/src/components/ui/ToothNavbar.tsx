@@ -1,6 +1,6 @@
 import { useId } from 'react';
 
-type ToothNavKind = 'home' | 'simulators' | 'roadmaps' | 'courses' | 'profile';
+type ToothNavKind = 'simulators' | 'roadmaps' | 'courses' | 'profile';
 
 interface ToothNavItem {
   id: string;
@@ -16,34 +16,14 @@ export interface ToothNavbarProps {
 }
 
 const NAV_ITEMS: ToothNavItem[] = [
-  { id: 'Home', label: 'Home', kind: 'home' },
-  { id: 'Simulators', label: 'Simulators', kind: 'simulators' },
   { id: 'Roadmaps', label: 'Roadmaps', kind: 'roadmaps' },
+  { id: 'Simulators', label: 'Simulators', kind: 'simulators' },
   { id: 'Free Courses', label: 'Free Courses', kind: 'courses' },
   { id: 'Profile', label: 'Profile', kind: 'profile' },
 ];
 
 function ToothNavIcon({ kind }: { kind: ToothNavKind }) {
   switch (kind) {
-    case 'home':
-      return (
-        <svg
-          width="24"
-          height="24"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2.1"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <path d="M3 10.5 12 3l9 7.5" />
-          <path d="M5.5 9.5V20a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1V9.5" />
-          <path d="M9.5 21v-6a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v6" />
-        </svg>
-      );
-
     case 'simulators':
       return (
         <svg
@@ -255,7 +235,7 @@ export function ToothNavbar({
   onOpenProfile,
 }: ToothNavbarProps) {
   return (
-    <header className="fixed top-3.5 left-1/2 -translate-x-1/2 z-50 pointer-events-none max-w-[calc(100vw-1rem)]">
+    <header className="absolute top-3.5 left-1/2 -translate-x-1/2 z-40 pointer-events-none max-w-[calc(100vw-1rem)]">
       <nav
         aria-label="OpenSmile portal navigation"
         className="pointer-events-auto flex items-center justify-center gap-2.5 sm:gap-4"
