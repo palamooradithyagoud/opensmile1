@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { recordSimAttempt } from '../utils/studentProfileStorage';
 
 export type OperationType = 'cavity_removal' | 'teeth_whitening' | 'cavity_filling';
 
@@ -986,6 +987,9 @@ export const useSimStore = create<SimState>((set) => ({
     set((state) => {
       stopCompletionTimeout();
       const summary = evaluateOperationResult(state);
+      if (!state.operationCompleted) {
+        recordSimAttempt(summary);
+      }
       return {
         operationCompleted: true,
         operationResult: summary,

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { DentalAnatomyAnimation } from './components/DentalAnatomyAnimation';
 import { DentalMaterialsAnimation } from './components/DentalMaterialsAnimation';
 import { ToothMorphologyGame } from './components/ToothMorphologyGame';
@@ -11,10 +11,12 @@ import {
 } from './components/ChapterLearningView';
 import { SimPreview } from './pages/SimPreview';
 import LanyardBadge from './components/ui/LanyardBadge';
+import { ToothNavbar } from './components/ui/ToothNavbar';
 import { FreeCoursesView } from './components/FreeCoursesView';
 import { AiMentorDrawer } from './components/mentor/AiMentorDrawer';
+import { ProfileDashboardPanel } from './components/ui/ProfileDashboardPanel';
 
-const HERO_IMAGE = '/hero-tooth.jpg';
+const HERO_IMAGE = '/hero-tooth.png';
 
 const section2Images = [
   { src: '/section2-card.png', alt: '3D dental education simulator' },
@@ -46,124 +48,6 @@ const navLinks = [
   { label: 'Features', targetId: 'features' },
   { label: 'Pricing', targetId: 'pricing' },
 ];
-
-interface MaskPosition {
-  x: number;
-  y: number;
-  sw: number;
-  sh: number;
-}
-
-const DEFAULT_POSITION: MaskPosition = { x: 0, y: 0, sw: 0, sh: 0 };
-
-function getRelativeOffset(el: HTMLElement, container: HTMLElement): { x: number; y: number } {
-  let x = 0;
-  let y = 0;
-  let current: HTMLElement | null = el;
-
-  while (current && current !== container) {
-    x += current.offsetLeft;
-    y += current.offsetTop;
-    const parent = current.offsetParent as HTMLElement | null;
-    if (!parent) break;
-    if (parent === container) break;
-    if (container.contains(parent)) {
-      x += parent.clientLeft;
-      y += parent.clientTop;
-      current = parent;
-    } else {
-      if (parent === container.offsetParent) {
-        x -= container.offsetLeft;
-        y -= container.offsetTop;
-      }
-      break;
-    }
-  }
-
-  return { x, y };
-}
-
-function useIsMobile(): boolean {
-  const [isMobile, setIsMobile] = useState<boolean>(() =>
-    typeof window !== 'undefined' ? window.matchMedia('(max-width: 767px)').matches : false,
-  );
-
-  useEffect(() => {
-    const mq = window.matchMedia('(max-width: 767px)');
-    const onChange = (e: MediaQueryListEvent) => setIsMobile(e.matches);
-    setIsMobile(mq.matches);
-    mq.addEventListener('change', onChange);
-    return () => mq.removeEventListener('change', onChange);
-  }, []);
-
-  return isMobile;
-}
-
-function useMaskPositions(
-  sectionRef: React.RefObject<HTMLElement | null>,
-  cardRefs: React.MutableRefObject<(HTMLDivElement | null)[]>,
-): MaskPosition[] {
-  const [positions, setPositions] = useState<MaskPosition[]>([]);
-
-  useLayoutEffect(() => {
-    const section = sectionRef.current;
-    if (!section) return;
-
-    const measure = () => {
-      const sw = section.clientWidth;
-      const sh = section.clientHeight;
-      const next = cardRefs.current.map((card) => {
-        if (!card) return { x: 0, y: 0, sw, sh };
-        const { x, y } = getRelativeOffset(card, section);
-        return { x, y, sw, sh };
-      });
-      setPositions(next);
-    };
-
-    measure();
-
-    const observer = new ResizeObserver(() => {
-      measure();
-    });
-    observer.observe(section);
-
-    let cancelled = false;
-    document.fonts?.ready.then(() => {
-      if (!cancelled) measure();
-    });
-
-    return () => {
-      cancelled = true;
-      observer.disconnect();
-    };
-  }, [sectionRef, cardRefs]);
-
-  return positions;
-}
-
-function useImageAspect(src: string): number {
-  const [aspect, setAspect] = useState(0);
-
-  useEffect(() => {
-    let cancelled = false;
-    const img = new Image();
-    const update = () => {
-      if (!cancelled && img.naturalHeight > 0) {
-        setAspect(img.naturalWidth / img.naturalHeight);
-      }
-    };
-    img.onload = update;
-    img.src = src;
-    if (img.complete && img.naturalHeight > 0) {
-      update();
-    }
-    return () => {
-      cancelled = true;
-    };
-  }, [src]);
-
-  return aspect;
-}
 
 function useStaggeredReveal(count: number, threshold = 0.15) {
   const containerRef = useRef<HTMLElement | null>(null);
@@ -202,136 +86,6 @@ function useStaggeredReveal(count: number, threshold = 0.15) {
 
   return { containerRef, getAnimStyle };
 }
-
-interface MaskedCardProps {
-  bgImage: string;
-  position: MaskPosition;
-  imageAspect: number;
-  focalX: number;
-  focalY?: number;
-  fitMode?: 'cover' | 'contain-right';
-  topInset?: number;
-  sideInset?: number;
-  bottomInset?: number;
-  className?: string;
-  children?: React.ReactNode;
-  cardRef?: React.Ref<HTMLDivElement>;
-  style?: React.CSSProperties;
-}
-
-function MaskedCard({
-  bgImage,
-  position,
-  imageAspect,
-  focalX,
-  focalY = 0.15,
-  fitMode = 'cover',
-  topInset = 0,
-  sideInset = 0,
-  bottomInset = 0,
-  className = '',
-  children,
-  cardRef,
-  style,
-}: MaskedCardProps) {
-  let bgWidth = 0;
-  let bgHeight = 0;
-  let bgPos: string | undefined;
-
-  if (imageAspect > 0 && position.sw > 0 && position.sh > 0) {
-    if (fitMode === 'contain-right') {
-      const availW = Math.max(0, position.sw - sideInset * 2);
-      const availH = Math.max(0, position.sh - topInset - bottomInset);
-      bgWidth = Math.min(availW, availH * imageAspect);
-      bgHeight = bgWidth / imageAspect;
-
-      if (availW > bgWidth) {
-        const originX = sideInset + (availW - bgWidth);
-        const originY = topInset + (availH - bgHeight) * 0.5;
-        bgPos = `${originX - position.x}px ${originY - position.y}px`;
-      } else {
-        const originX = sideInset;
-        const originY = topInset + (availH - bgHeight) * 0.36;
-        bgPos = `${originX - position.x}px ${originY - position.y}px`;
-      }
-    } else {
-      const widthAtHeight = position.sh * imageAspect;
-      let focalOffsetX = 0;
-      let focalOffsetY = 0;
-      if (widthAtHeight >= position.sw) {
-        bgWidth = widthAtHeight;
-        bgHeight = position.sh;
-        focalOffsetX = (bgWidth - position.sw) * focalX;
-      } else {
-        bgWidth = position.sw;
-        bgHeight = position.sw / imageAspect;
-        focalOffsetY = (bgHeight - position.sh) * focalY;
-      }
-      bgPos = `-${position.x + focalOffsetX}px -${position.y + focalOffsetY}px`;
-    }
-  }
-
-  return (
-    <div
-      ref={cardRef}
-      className={className}
-      style={{
-        ...style,
-        backgroundImage: `url("${bgImage}")`,
-        backgroundSize: bgWidth > 0 ? `${bgWidth}px ${bgHeight}px` : fitMode === 'contain-right' ? 'contain' : 'cover',
-        backgroundPosition: bgPos,
-        backgroundRepeat: 'no-repeat',
-      }}
-    >
-      {children}
-    </div>
-  );
-}
-
-function SplashScreen({ onComplete }: { onComplete: () => void }) {
-  const [count, setCount] = useState(0);
-  const [exiting, setExiting] = useState(false);
-
-  useEffect(() => {
-    let current = 0;
-    let exitTimer: ReturnType<typeof setTimeout> | undefined;
-    let completeTimer: ReturnType<typeof setTimeout> | undefined;
-
-    const interval = setInterval(() => {
-      current += 1;
-      setCount(current);
-      if (current >= 100) {
-        clearInterval(interval);
-        exitTimer = setTimeout(() => setExiting(true), 200);
-        completeTimer = setTimeout(() => onComplete(), 900);
-      }
-    }, 20);
-
-    return () => {
-      clearInterval(interval);
-      if (exitTimer) clearTimeout(exitTimer);
-      if (completeTimer) clearTimeout(completeTimer);
-    };
-  }, [onComplete]);
-
-  return (
-    <div
-      className={`fixed inset-0 z-[100] bg-white flex items-end justify-start transition-opacity duration-700 ${exiting ? 'opacity-0 pointer-events-none' : 'opacity-100'
-        }`}
-    >
-      <span className="text-7xl md:text-9xl font-bold tabular-nums p-6 md:p-10 leading-none text-black">
-        {count}
-      </span>
-    </div>
-  );
-}
-
-const portalNavLinks = [
-  { label: 'Home', targetId: 'home' },
-  { label: 'Simulators', targetId: 'simulators' },
-  { label: 'Roadmaps', targetId: 'roadmaps' },
-  { label: 'Free Courses', targetId: 'free-courses' },
-];
 
 type RoadmapColor = 'indigo' | 'pink' | 'red' | 'lime' | 'blue' | 'zinc';
 
@@ -708,6 +462,25 @@ const roadmapStages: RoadmapStage[] = [
   },
 ];
 
+function getRoadmapRevealStyle(
+  isRevealed: boolean,
+  enterDelayMs: number,
+  hiddenTransform: string,
+): React.CSSProperties {
+  if (isRevealed) {
+    return {
+      opacity: 1,
+      transform: 'translate3d(0, 0, 0) scale(1)',
+      transition: `opacity 600ms cubic-bezier(0.16, 1, 0.3, 1) ${enterDelayMs}ms, transform 660ms cubic-bezier(0.16, 1, 0.3, 1) ${enterDelayMs}ms`,
+    };
+  }
+  return {
+    opacity: 0,
+    transform: hiddenTransform,
+    transition: 'opacity 320ms ease-out 0ms, transform 360ms ease-out 0ms',
+  };
+}
+
 function DentalRoadmap({
   resetSignal = 0,
   onFullscreenViewChange,
@@ -721,6 +494,106 @@ function DentalRoadmap({
   const [activeGame, setActiveGame] = useState<string | null>(null);
   const [comingSoonPractice, setComingSoonPractice] = useState<{ label: string; unitId: number } | null>(null);
   const [mentorQuery, setMentorQuery] = useState<string | undefined>(undefined);
+  const [headerVisible, setHeaderVisible] = useState(false);
+  const [revealedStages, setRevealedStages] = useState<Record<string, boolean>>({});
+
+  const stageRowRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const spineContainerRef = useRef<HTMLDivElement | null>(null);
+  const spineProgressRef = useRef<HTMLDivElement | null>(null);
+  const isRoadmapVisible = !activeGame && !learningSession;
+
+  useEffect(() => {
+    if (!isRoadmapVisible) return;
+
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    if (prefersReduced) {
+      setHeaderVisible(true);
+      const all: Record<string, boolean> = {};
+      for (const st of roadmapStages) all[st.num] = true;
+      setRevealedStages(all);
+      if (spineProgressRef.current) {
+        spineProgressRef.current.style.transform = 'scaleY(1)';
+      }
+      return;
+    }
+
+    const headerRaf = window.requestAnimationFrame(() => setHeaderVisible(true));
+
+    const syncStagesWithScroll = () => {
+      const vh = window.innerHeight || 800;
+      const enterCutoff = vh * 0.86;
+      const exitCutoff = vh * 0.95;
+
+      setRevealedStages((prev) => {
+        let changed = false;
+        const next: Record<string, boolean> = { ...prev };
+        for (const st of roadmapStages) {
+          const el = stageRowRefs.current[st.num];
+          if (!el) continue;
+          const rect = el.getBoundingClientRect();
+          const wasRevealed = Boolean(prev[st.num]);
+
+          if (!wasRevealed && rect.top <= enterCutoff) {
+            next[st.num] = true;
+            changed = true;
+          } else if (wasRevealed && rect.top > exitCutoff) {
+            next[st.num] = false;
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    };
+
+    const observer = new IntersectionObserver(
+      () => {
+        syncStagesWithScroll();
+      },
+      { threshold: [0, 0.15] },
+    );
+
+    for (const st of roadmapStages) {
+      const el = stageRowRefs.current[st.num];
+      if (el) observer.observe(el);
+    }
+
+    const updateSpineProgress = () => {
+      const container = spineContainerRef.current;
+      const bar = spineProgressRef.current;
+      if (!container || !bar) return;
+      const rect = container.getBoundingClientRect();
+      const triggerY = window.innerHeight * 0.72;
+      const raw = (triggerY - rect.top) / Math.max(1, rect.height);
+      const clamped = Math.max(0.06, Math.min(1, raw));
+      bar.style.transform = `scaleY(${clamped})`;
+    };
+
+    let scrollRaf = 0;
+    const onScrollOrResize = () => {
+      if (scrollRaf) return;
+      scrollRaf = window.requestAnimationFrame(() => {
+        scrollRaf = 0;
+        updateSpineProgress();
+        syncStagesWithScroll();
+      });
+    };
+
+    syncStagesWithScroll();
+    updateSpineProgress();
+    window.addEventListener('scroll', onScrollOrResize, { passive: true });
+    window.addEventListener('resize', onScrollOrResize);
+
+    return () => {
+      window.cancelAnimationFrame(headerRaf);
+      if (scrollRaf) window.cancelAnimationFrame(scrollRaf);
+      observer.disconnect();
+      window.removeEventListener('scroll', onScrollOrResize);
+      window.removeEventListener('resize', onScrollOrResize);
+    };
+  }, [isRoadmapVisible, resetSignal]);
 
   useEffect(() => {
     onFullscreenViewChange?.(Boolean(learningSession));
@@ -955,7 +828,7 @@ function DentalRoadmap({
 
   return (
     <div
-      className="min-h-screen w-full pt-24 pb-20 px-4 md:px-8"
+      className="min-h-screen w-full overflow-x-hidden pt-24 pb-20 px-4 md:px-8"
       style={{
         backgroundColor: '#fafafa',
         backgroundImage: 'radial-gradient(#d4d4d8 1px, transparent 1px)',
@@ -963,7 +836,14 @@ function DentalRoadmap({
       }}
     >
       <div className="max-w-6xl mx-auto mb-10 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
+        <div
+          style={{
+            opacity: headerVisible ? 1 : 0,
+            transform: headerVisible ? 'translate3d(0, 0, 0)' : 'translate3d(0, 18px, 0)',
+            transition:
+              'opacity 560ms cubic-bezier(0.16, 1, 0.3, 1), transform 620ms cubic-bezier(0.16, 1, 0.3, 1)',
+          }}
+        >
           <div className="flex flex-wrap items-center gap-2 mb-2">
             <span className="inline-flex items-center px-3 py-1 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-600 text-xs font-semibold">
               BDS · Dental-Only Syllabus
@@ -984,19 +864,32 @@ function DentalRoadmap({
           </p>
         </div>
 
-        <div className="flex items-center gap-3 shrink-0">
+        <div
+          className="flex items-center gap-3 shrink-0"
+          style={{
+            opacity: headerVisible ? 1 : 0,
+            transform: headerVisible ? 'translate3d(0, 0, 0)' : 'translate3d(0, 14px, 0)',
+            transition:
+              'opacity 560ms cubic-bezier(0.16, 1, 0.3, 1) 100ms, transform 620ms cubic-bezier(0.16, 1, 0.3, 1) 100ms',
+          }}
+        >
           <span className="px-3.5 py-2 rounded-full bg-white border border-neutral-200 text-xs font-semibold text-neutral-700 tabular-nums shadow-sm">
             {completedTopics.length} / {totalTopics} topics completed
           </span>
         </div>
       </div>
 
-      <div className="relative max-w-6xl mx-auto">
-        {/* Vertical dashed spine on desktop */}
+      <div ref={spineContainerRef} className="relative max-w-6xl mx-auto">
+        {/* Vertical dashed base spine + live scroll progress highlight on desktop */}
         <div className="hidden lg:block absolute left-1/2 -translate-x-1/2 top-4 bottom-4 border-l-2 border-dashed border-neutral-300 pointer-events-none" />
+        <div
+          ref={spineProgressRef}
+          className="hidden lg:block absolute left-1/2 -translate-x-1/2 top-4 bottom-4 w-0.5 origin-top rounded-full bg-gradient-to-b from-indigo-500 via-blue-500 to-sky-400 pointer-events-none transition-transform duration-150 ease-out"
+          style={{ transform: 'scaleY(0.06)' }}
+        />
 
         <div className="space-y-10 lg:space-y-14">
-          {roadmapStages.map((stage) => {
+          {roadmapStages.map((stage, stageIdx) => {
             const theme = ROADMAP_THEME[stage.color];
             const leftHasSubjects = stage.side === 'left';
             const rightHasSubjects = stage.side === 'right';
@@ -1004,15 +897,31 @@ function DentalRoadmap({
             const rightHasPractice = stage.side === 'left' && Boolean(stage.practice?.length);
             const hasLeftCard = leftHasSubjects || leftHasPractice;
             const hasRightCard = rightHasSubjects || rightHasPractice;
+            const isRevealed = Boolean(revealedStages[stage.num]);
+            const stageBaseDelay = stageIdx < 2 ? stageIdx * 110 : 0;
+            const branchTransition = isRevealed
+              ? `stroke-dashoffset 500ms cubic-bezier(0.22, 1, 0.36, 1) ${stageBaseDelay + 80}ms`
+              : 'stroke-dashoffset 280ms ease-out 0ms';
 
             return (
               <div
                 key={stage.num}
+                ref={(el) => {
+                  stageRowRefs.current[stage.num] = el;
+                }}
+                data-stage-num={stage.num}
                 className="relative grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-start lg:items-center gap-4 lg:gap-0"
               >
                 {/* Left Slot */}
                 <div className="flex items-center w-full order-2 lg:order-1">
-                  <div className="flex-1 min-w-0">
+                  <div
+                    className="flex-1 min-w-0 will-change-transform"
+                    style={getRoadmapRevealStyle(
+                      isRevealed,
+                      stageBaseDelay + 130,
+                      'translate3d(-24px, 18px, 0) scale(0.97)',
+                    )}
+                  >
                     {leftHasSubjects && renderSubjectsCard(stage)}
                     {leftHasPractice && stage.practice && renderPracticeCard(stage.practice, stage.subjects[0].id)}
                   </div>
@@ -1025,9 +934,12 @@ function DentalRoadmap({
                       className="hidden lg:block shrink-0 text-neutral-300"
                     >
                       <path
-                        d="M 0 14 C 24 14, 24 22, 48 22"
+                        d="M 48 22 C 24 22, 24 14, 0 14"
                         stroke="currentColor"
                         strokeWidth="2"
+                        strokeDasharray={64}
+                        strokeDashoffset={isRevealed ? 0 : 64}
+                        style={{ transition: branchTransition }}
                       />
                     </svg>
                   ) : (
@@ -1038,7 +950,12 @@ function DentalRoadmap({
                 {/* Center Stage Node */}
                 <div className="relative z-10 flex justify-start lg:justify-center order-1 lg:order-2">
                   <div
-                    className={`inline-flex items-center gap-2.5 px-5 py-2.5 rounded-2xl bg-white border-2 ${theme.nodeBorder} shadow-sm`}
+                    className={`inline-flex items-center gap-2.5 px-5 py-2.5 rounded-2xl bg-white border-2 ${theme.nodeBorder} shadow-sm will-change-transform`}
+                    style={getRoadmapRevealStyle(
+                      isRevealed,
+                      stageBaseDelay,
+                      'translate3d(0, 14px, 0) scale(0.88)',
+                    )}
                   >
                     <span className="text-sm font-semibold text-neutral-400 tabular-nums">
                       {stage.num}
@@ -1063,12 +980,22 @@ function DentalRoadmap({
                         d="M 0 22 C 24 22, 24 14, 48 14"
                         stroke="currentColor"
                         strokeWidth="2"
+                        strokeDasharray={64}
+                        strokeDashoffset={isRevealed ? 0 : 64}
+                        style={{ transition: branchTransition }}
                       />
                     </svg>
                   ) : (
                     <div className="hidden lg:block w-12 shrink-0" />
                   )}
-                  <div className="flex-1 min-w-0">
+                  <div
+                    className="flex-1 min-w-0 will-change-transform"
+                    style={getRoadmapRevealStyle(
+                      isRevealed,
+                      stageBaseDelay + 210,
+                      'translate3d(24px, 18px, 0) scale(0.97)',
+                    )}
+                  >
                     {rightHasSubjects && renderSubjectsCard(stage)}
                     {rightHasPractice && stage.practice && renderPracticeCard(stage.practice, stage.subjects[0].id)}
                   </div>
@@ -1397,7 +1324,6 @@ function OpenSmilePillNavbar({
   onSelectTab: (label: string) => void;
   onSignOut: () => void;
 }) {
-  const [mobileOpen, setMobileOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
 
   useEffect(() => {
@@ -1415,119 +1341,23 @@ function OpenSmilePillNavbar({
 
   const handleLinkClick = (label: string) => {
     onSelectTab(label);
-    setMobileOpen(false);
     setProfileOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   return (
     <>
-      <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 w-[94%] lg:w-fit max-w-[96%]">
-        <header className="flex items-center justify-between lg:justify-start gap-4 md:gap-5 px-5 md:px-6 py-2.5 rounded-full bg-[#111115]/95 backdrop-blur-md border border-white/10 shadow-[0_12px_36px_rgba(0,0,0,0.28)] text-white">
-          <a
-            href="#home"
-            onClick={(e) => {
-              e.preventDefault();
-              onSignOut();
-            }}
-            className="flex items-center text-white shrink-0"
-          >
-            <span className="text-sm md:text-base font-bold tracking-tight whitespace-nowrap">
-              OpenSmile
-            </span>
-          </a>
-
-          <span className="hidden lg:block h-5 w-px bg-white/15" />
-
-          <nav className="hidden lg:flex items-center gap-6" aria-label="OpenSmile portal navigation">
-            {portalNavLinks.map((item) => (
-              <a
-                key={item.label}
-                href={`#${item.targetId}`}
-                onClick={(e) => {
-                  e.preventDefault();
-                  handleLinkClick(item.label);
-                }}
-                className={`text-sm font-medium transition-colors whitespace-nowrap ${activeTab === item.label
-                  ? 'text-white'
-                  : 'text-neutral-400 hover:text-white'
-                  }`}
-              >
-                {item.label}
-              </a>
-            ))}
-          </nav>
-
-          <span className="hidden lg:block h-5 w-px bg-white/15" />
-
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                setMobileOpen(false);
-                setProfileOpen(true);
-              }}
-              aria-label="Open profile badge"
-              className="w-8 h-8 rounded-full border bg-blue-600/20 hover:bg-blue-600 border-blue-400/35 hover:border-blue-500 text-blue-200 hover:text-white flex items-center justify-center transition-colors"
-            >
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" />
-                <circle cx="12" cy="7" r="4" />
-              </svg>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setMobileOpen((prev) => !prev)}
-              className="lg:hidden w-8 h-8 flex items-center justify-center rounded-full hover:bg-white/10 text-white"
-              aria-label="Toggle portal menu"
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                {mobileOpen ? (
-                  <path d="M18 6 6 18M6 6l12 12" />
-                ) : (
-                  <path d="M4 7h16M4 12h16M4 17h16" />
-                )}
-              </svg>
-            </button>
-          </div>
-        </header>
-
-        {mobileOpen && (
-          <div className="lg:hidden mt-2 rounded-2xl bg-[#111115]/95 backdrop-blur-md border border-white/10 shadow-2xl p-3 flex flex-col gap-1">
-            {portalNavLinks.map((item) => (
-              <a
-                key={item.label}
-                href={`#${item.targetId}`}
-                onClick={(e) => {
-                  e.preventDefault();
-                  handleLinkClick(item.label);
-                }}
-                className={`px-4 py-2.5 rounded-xl text-sm font-medium transition-colors ${activeTab === item.label
-                  ? 'bg-white/10 text-white'
-                  : 'text-neutral-300 hover:bg-white/5 hover:text-white'
-                  }`}
-              >
-                {item.label}
-              </a>
-            ))}
-          </div>
-        )}
-      </div>
+      <ToothNavbar
+        activeTab={activeTab}
+        profileOpen={profileOpen}
+        onSelectTab={handleLinkClick}
+        onOpenProfile={() => setProfileOpen(true)}
+      />
 
       {/* Interactive OpenSmile Lanyard Badge Profile Modal */}
       {profileOpen && (
         <div
-          className="fixed inset-0 z-[120] bg-[#fafafa]"
+          className="fixed inset-0 z-[120] overflow-y-auto overflow-x-hidden bg-[#fafafa]"
           style={{
             backgroundImage: 'radial-gradient(#d4d4d8 1px, transparent 1px)',
             backgroundSize: '20px 20px',
@@ -1536,7 +1366,7 @@ function OpenSmilePillNavbar({
           aria-modal="true"
           aria-label="OpenSmile Student Lanyard Profile"
         >
-          <div className="absolute left-4 top-4 z-20 flex items-center gap-2">
+          <div className="fixed left-4 top-4 z-30 flex items-center gap-2">
             <button
               type="button"
               onClick={() => setProfileOpen(false)}
@@ -1557,19 +1387,47 @@ function OpenSmilePillNavbar({
             </button>
           </div>
 
-          <LanyardBadge
-            strapText="opensmile"
-            strapLabel="OPENSMILE"
-            strapColor="#1D4ED8"
-            strapInkColor="#DBEAFE"
-            inkColor="#1E40AF"
-            cardColor="#EFF6FF"
-            title="OpenSmile"
-            subtitle="Dental Education Portal · 2026"
-            name="OpenSmile Student"
-            role="BDS Clinical Member"
-            height="100svh"
-          />
+          {/* Mobile/Tablet compact interactive ID badge */}
+          <div className="lg:hidden pt-16">
+            <LanyardBadge
+              align="center"
+              cardWidth={210}
+              strapText="opensmile"
+              strapLabel="OPENSMILE"
+              strapColor="#1447E6"
+              strapInkColor="#DBEAFE"
+              inkColor="#1E40AF"
+              cardColor="#FFFFFF"
+              title="OpenSmile"
+              subtitle="Dental Education Portal · 2026"
+              name="OpenSmile Student"
+              role="BDS Clinical Student"
+              institution="OpenSmile Dental Institute"
+              height="390px"
+            />
+          </div>
+
+          {/* Left Workspace: Student Simulation Analytics (top) & Saved Videos (bottom) */}
+          <ProfileDashboardPanel onNavigateTab={handleLinkClick} />
+
+          {/* Desktop Right-Corner Hanging Interactive ID Badge */}
+          <div className="hidden lg:block fixed inset-0 z-20 pointer-events-none">
+            <LanyardBadge
+              align="right"
+              strapText="opensmile"
+              strapLabel="OPENSMILE"
+              strapColor="#1447E6"
+              strapInkColor="#DBEAFE"
+              inkColor="#1E40AF"
+              cardColor="#FFFFFF"
+              title="OpenSmile"
+              subtitle="Dental Education Portal · 2026"
+              name="OpenSmile Student"
+              role="BDS Clinical Student"
+              institution="OpenSmile Dental Institute"
+              height="100svh"
+            />
+          </div>
         </div>
       )}
     </>
@@ -2169,13 +2027,7 @@ function Footer() {
 }
 
 function LandingPage({ onLogin }: { onLogin: () => void }) {
-  const isMobile = useIsMobile();
-
-  const section1Ref = useRef<HTMLElement | null>(null);
-  const s1CardRefs = useRef<(HTMLDivElement | null)[]>([]);
   const s1Reveal = useStaggeredReveal(4);
-  const s1Positions = useMaskPositions(section1Ref, s1CardRefs);
-  const s1ImageAspect = useImageAspect(HERO_IMAGE);
 
   const s2Reveal = useStaggeredReveal(4);
   const [simSlide, setSimSlide] = useState({ active: 0, prev: 0 });
@@ -2213,64 +2065,59 @@ function LandingPage({ onLogin }: { onLogin: () => void }) {
       <section
         id="home"
         ref={(el) => {
-          section1Ref.current = el;
           s1Reveal.containerRef.current = el;
         }}
-        className="h-screen w-full overflow-hidden flex flex-col pt-[84px] md:pt-[clamp(5.25rem,9.5vh,6rem)] px-3 md:px-5 pb-1.5 md:pb-2 gap-1.5 md:gap-2"
+        className="min-h-screen md:h-screen w-full overflow-hidden flex flex-col pt-[84px] md:pt-[clamp(5.25rem,9.5vh,6rem)] px-3 md:px-5 pb-2 md:pb-3"
       >
-        {featureBars.map((label, i) => (
-          <MaskedCard
-            key={label}
-            bgImage={HERO_IMAGE}
-            position={s1Positions[i] ?? DEFAULT_POSITION}
-            imageAspect={s1ImageAspect}
-            focalX={isMobile ? 0.7 : 0.8}
-            fitMode="contain-right"
-            topInset={s1Positions[0]?.y ?? 84}
-            sideInset={isMobile ? 12 : 20}
-            bottomInset={isMobile ? 6 : 8}
-            cardRef={(el) => {
-              s1CardRefs.current[i] = el;
-            }}
-            style={s1Reveal.getAnimStyle(i)}
-            className="w-full h-14 md:h-[clamp(3rem,8.2vh,5rem)] shrink-0 rounded-xl md:rounded-2xl overflow-hidden relative bg-black"
-          >
-            <span className="flex items-center justify-center h-full text-white text-lg md:text-3xl font-bold text-center relative z-10 [text-shadow:0_2px_14px_rgba(0,0,0,0.95),0_0_6px_rgba(0,0,0,0.9)]">
-              {label}
-            </span>
-          </MaskedCard>
-        ))}
+        <div className="relative flex-1 min-h-0 rounded-2xl md:rounded-3xl overflow-hidden bg-gradient-to-br from-[#eff6ff] via-[#dbeafe] to-[#bae6fd] border border-sky-200/80 shadow-[0_12px_40px_rgba(37,99,235,0.08)] flex flex-col md:flex-row items-stretch justify-between">
+          <div className="pointer-events-none absolute -top-24 -left-24 w-80 h-80 rounded-full bg-white/70 blur-3xl" />
+          <div className="pointer-events-none absolute -bottom-24 right-1/4 w-96 h-96 rounded-full bg-sky-300/35 blur-3xl" />
 
-        <MaskedCard
-          bgImage={HERO_IMAGE}
-          position={s1Positions[3] ?? DEFAULT_POSITION}
-          imageAspect={s1ImageAspect}
-          focalX={isMobile ? 0.7 : 0.8}
-          fitMode="contain-right"
-          topInset={s1Positions[0]?.y ?? 84}
-          sideInset={isMobile ? 12 : 20}
-          bottomInset={isMobile ? 6 : 8}
-          cardRef={(el) => {
-            s1CardRefs.current[3] = el;
-          }}
-          style={s1Reveal.getAnimStyle(3)}
-          className="w-full flex-1 min-h-0 rounded-xl md:rounded-2xl overflow-hidden relative bg-black"
-        >
-          <p className="absolute top-4 left-4 md:top-7 md:left-7 text-white/90 text-xs md:text-sm font-semibold leading-4 md:leading-5 max-w-[200px] md:max-w-[300px] z-10 [text-shadow:0_2px_10px_rgba(0,0,0,0.9)]">
-            We wish to provide professional dental Resources
-            <br />
-            that match the current technologies
-          </p>
+          {/* Left Content */}
+          <div className="relative z-10 flex flex-col justify-between gap-6 p-6 sm:p-8 md:p-10 lg:p-12 md:w-[48%]">
+            <div className="space-y-5">
+              <div style={s1Reveal.getAnimStyle(0)} className="flex flex-wrap gap-2">
+                {featureBars.map((label) => (
+                  <span
+                    key={label}
+                    className="inline-flex items-center px-3.5 py-1.5 rounded-full bg-white/90 border border-sky-200 text-xs sm:text-sm font-semibold text-slate-800 shadow-sm"
+                  >
+                    {label}
+                  </span>
+                ))}
+              </div>
 
-          <div className="absolute bottom-5 left-3 md:bottom-8 md:left-4 z-10 [text-shadow:0_4px_24px_rgba(0,0,0,0.9)]">
-            <span className="block text-white text-base md:text-2xl font-semibold mb-1 md:mb-2">
-              by team
-            </span>
-            <h1 className="text-blue-500 text-[clamp(3rem,min(11vw,15.5vh),11rem)] font-bold leading-[0.82] tracking-tight">
-              Matrix
-            </h1>
+              <p
+                style={s1Reveal.getAnimStyle(1)}
+                className="text-slate-800 text-sm sm:text-base md:text-lg font-semibold leading-relaxed max-w-md"
+              >
+                We wish to provide professional dental Resources
+                <br className="hidden sm:inline" /> that match the current technologies
+              </p>
+            </div>
+
+            <div style={s1Reveal.getAnimStyle(2)} className="pt-2">
+              <span className="block text-slate-700 text-base md:text-2xl font-semibold mb-1 md:mb-2">
+                by team
+              </span>
+              <h1 className="text-blue-600 text-[clamp(3.25rem,min(10.5vw,15vh),10rem)] font-bold leading-[0.84] tracking-tight">
+                Matrix
+              </h1>
+            </div>
           </div>
-        </MaskedCard>
+
+          {/* Right Uninterrupted Hero Illustration */}
+          <div
+            style={s1Reveal.getAnimStyle(3)}
+            className="relative z-10 flex-1 min-h-[280px] md:min-h-0 flex items-end justify-center md:justify-end px-4 pt-2 pb-0 md:pt-6 md:pr-6 lg:pr-10"
+          >
+            <img
+              src={HERO_IMAGE}
+              alt="Dental specialists restoring an implant tooth"
+              className="max-h-full w-auto max-w-full object-contain object-bottom drop-shadow-[0_18px_36px_rgba(30,64,175,0.14)] select-none"
+            />
+          </div>
+        </div>
       </section>
 
       {/* SECTION 2 - SMILE GALLERY */}
@@ -2583,36 +2430,57 @@ function LandingPage({ onLogin }: { onLogin: () => void }) {
 }
 
 export function App() {
-  const [showSplash, setShowSplash] = useState(true);
   const [isLoggedIn, setIsLoggedIn] = useState(false);
-  const [portalTab, setPortalTab] = useState('Home');
+  const [portalTab, setPortalTab] = useState('Roadmaps');
+  const [lastPortalTab, setLastPortalTab] = useState('Roadmaps');
   const [roadmapResetKey, setRoadmapResetKey] = useState(0);
   const [hidePortalNavbar, setHidePortalNavbar] = useState(false);
-  const handleSplashComplete = useCallback(() => setShowSplash(false), []);
 
   return (
     <>
-      {showSplash && <SplashScreen onComplete={handleSplashComplete} />}
       {isLoggedIn ? (
-        <div className="min-h-screen bg-white">
-          {!hidePortalNavbar && (
+        <div
+          className={portalTab === 'Simulators' ? 'relative min-h-screen bg-[#18181b]' : 'relative min-h-screen'}
+          style={
+            portalTab === 'Simulators'
+              ? undefined
+              : {
+                  backgroundColor: '#fafafa',
+                  backgroundImage: 'radial-gradient(#d4d4d8 1px, transparent 1px)',
+                  backgroundSize: '20px 20px',
+                }
+          }
+        >
+          {!hidePortalNavbar && portalTab !== 'Simulators' && (
             <OpenSmilePillNavbar
               activeTab={portalTab}
               onSelectTab={(label) => {
                 if (label === 'Roadmaps' && portalTab === 'Roadmaps') {
                   setRoadmapResetKey((k) => k + 1);
                 }
+                if (label !== 'Simulators') {
+                  setLastPortalTab(label);
+                }
                 setPortalTab(label);
               }}
               onSignOut={() => {
                 setIsLoggedIn(false);
-                setPortalTab('Home');
+                setPortalTab('Roadmaps');
+                setLastPortalTab('Roadmaps');
                 setHidePortalNavbar(false);
                 window.scrollTo({ top: 0 });
               }}
             />
           )}
-          {portalTab === 'Simulators' && <SimPreview embedded />}
+          {portalTab === 'Simulators' && (
+            <SimPreview
+              embedded
+              onBack={() => {
+                setPortalTab(lastPortalTab);
+                window.scrollTo({ top: 0 });
+              }}
+            />
+          )}
           {portalTab === 'Roadmaps' && (
             <DentalRoadmap
               resetSignal={roadmapResetKey}
@@ -2625,7 +2493,8 @@ export function App() {
         <LandingPage
           onLogin={() => {
             setIsLoggedIn(true);
-            setPortalTab('Home');
+            setPortalTab('Roadmaps');
+            setLastPortalTab('Roadmaps');
             window.scrollTo({ top: 0 });
           }}
         />

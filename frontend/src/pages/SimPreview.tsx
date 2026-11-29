@@ -1,5 +1,11 @@
-import { useEffect, useState } from 'react';
-import { DentalCanvas, OperationResultModal } from '../components/sim';
+import { useEffect, useRef, useState } from 'react';
+import {
+  DentalCanvas,
+  InstrumentArcDock,
+  OperationResultModal,
+  SHORT_TOOL_LABELS,
+  type ArcInstrumentItem,
+} from '../components/sim';
 import { SimSoundController } from '../components/sim/SimSoundController';
 import { simAudio } from '../components/sim/simAudio';
 import {
@@ -13,6 +19,23 @@ import {
   PatientStatus,
   useSimStore,
 } from '../store/useSimStore';
+
+const SIM_CARD_CLASS =
+  'rounded-2xl border border-[#2a2a2e] bg-[#161618] p-2.5 shadow-xl flex flex-col';
+const SIM_TILE_CLASS = 'rounded-xl border border-[#2e2e33] bg-[#202024] px-2 py-1 text-center';
+const SIM_ANESTHESIA_TILE_CLASS = 'rounded-xl border border-[#2e2e33] bg-[#202024] px-2 py-1';
+const SIM_BADGE_CLASS =
+  'shrink-0 rounded-full border border-[#323238] bg-[#222226] px-2 py-0.5 text-[10px] font-semibold text-white';
+
+function getSimButtonClass(isActive: boolean, disabled = false): string {
+  if (disabled) {
+    return 'border border-[#26262a] bg-[#1a1a1d] text-neutral-500 cursor-not-allowed';
+  }
+  if (isActive) {
+    return 'border border-[#3b82f6] bg-[#3b82f6] text-black font-semibold';
+  }
+  return 'border border-[#303036] bg-[#202024] text-white hover:bg-[#2a2a30] active:border-[#3b82f6] active:bg-[#3b82f6] active:text-black';
+}
 
 const OPERATIONS: Array<{ id: OperationType; code: string; label: string; subtitle: string }> = [
   {
@@ -63,16 +86,16 @@ const TOOLS_BY_OP: Record<OperationType, Array<{ id: DentalTool; label: string }
 function getStatusBadge(status: PatientStatus): { label: string; className: string } {
   switch (status) {
     case 'underdosed':
-      return { label: 'Under-Dosed', className: 'text-amber-300' };
+      return { label: 'Under-Dosed', className: 'text-white' };
     case 'anesthetized':
-      return { label: 'Anesthetized', className: 'text-emerald-400' };
+      return { label: 'Anesthetized', className: 'text-white' };
     case 'waking_up':
-      return { label: 'WAKING UP!', className: 'text-orange-400 animate-pulse' };
+      return { label: 'WAKING UP!', className: 'text-white animate-pulse' };
     case 'coma':
-      return { label: 'COMA (OVERDOSE)', className: 'text-red-500 animate-pulse' };
+      return { label: 'COMA (OVERDOSE)', className: 'text-white animate-pulse' };
     case 'awake':
     default:
-      return { label: 'Awake', className: 'text-slate-300' };
+      return { label: 'Awake', className: 'text-white' };
   }
 }
 
@@ -85,10 +108,13 @@ interface ChecklistStep {
 
 interface SimPreviewProps {
   embedded?: boolean;
+  onBack?: () => void;
 }
 
-export function SimPreview({ embedded = false }: SimPreviewProps) {
+export function SimPreview({ onBack }: SimPreviewProps) {
   const [isMuted, setIsMuted] = useState(() => simAudio.isMuted());
+  const [pressedUtility, setPressedUtility] = useState<'wait' | 'flinch' | 'reset' | null>(null);
+  const utilityTimerRef = useRef<number | null>(null);
   const operationType = useSimStore((s) => s.operationType);
   const activeTool = useSimStore((s) => s.activeTool);
   const currentDepthMm = useSimStore((s) => s.currentDepthMm);
@@ -139,8 +165,24 @@ export function SimPreview({ embedded = false }: SimPreviewProps) {
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      if (utilityTimerRef.current !== null) {
+        window.clearTimeout(utilityTimerRef.current);
+      }
+    };
   }, [setActiveTool]);
+
+  const flashUtility = (kind: 'wait' | 'flinch' | 'reset') => {
+    setPressedUtility(kind);
+    if (utilityTimerRef.current !== null) {
+      window.clearTimeout(utilityTimerRef.current);
+    }
+    utilityTimerRef.current = window.setTimeout(() => {
+      setPressedUtility(null);
+      utilityTimerRef.current = null;
+    }, 900);
+  };
 
   const isWearingOff =
     anesthesiaOnsetRemainingSec === 0 &&
@@ -151,16 +193,16 @@ export function SimPreview({ embedded = false }: SimPreviewProps) {
     patientStatus === 'coma'
       ? getStatusBadge('coma')
       : isFlinching && anesthesiaOnsetRemainingSec > 0
-        ? { label: 'IN PAIN', className: 'text-rose-400 animate-pulse' }
+        ? { label: 'IN PAIN', className: 'text-white animate-pulse' }
         : isFlinching
-          ? { label: getStatusBadge(patientStatus).label, className: 'text-rose-400 animate-pulse' }
+          ? { label: getStatusBadge(patientStatus).label, className: 'text-white animate-pulse' }
           : anesthesiaOnsetRemainingSec > 0
             ? {
                 label: `Numbing ${formatCountdown(anesthesiaOnsetRemainingSec)}`,
-                className: 'text-sky-300',
+                className: 'text-white',
               }
             : isWearingOff && patientStatus === 'anesthetized'
-              ? { label: 'Wearing Off', className: 'text-amber-300 animate-pulse' }
+              ? { label: 'Wearing Off', className: 'text-white animate-pulse' }
               : getStatusBadge(patientStatus);
 
   const onsetProgressPct =
@@ -276,40 +318,204 @@ export function SimPreview({ embedded = false }: SimPreviewProps) {
   const currentOpMeta = OPERATIONS.find((op) => op.id === operationType) ?? OPERATIONS[0];
 
   const activeTools = TOOLS_BY_OP[operationType];
+  const arcInstruments: ArcInstrumentItem[] = [
+    {
+      id: 'bottle',
+      label: hasAnesthesiaBottle ? 'Anesthesia Bottle (On)' : 'Anesthesia Bottle',
+      shortLabel: SHORT_TOOL_LABELS.bottle,
+      isActive: hasAnesthesiaBottle,
+      onClick: () => toggleAnesthesiaBottle(),
+    },
+    ...activeTools.map((tool) => ({
+      id: tool.id,
+      label: tool.label,
+      shortLabel: SHORT_TOOL_LABELS[tool.id],
+      isActive: activeTool === tool.id,
+      onClick: () => toggleTool(tool.id),
+    })),
+  ];
   const dynamicMetric =
     operationType === 'cavity_removal'
       ? {
           title: 'Caries',
           value: `${cariesRemainingPct.toFixed(1)}%`,
-          className: cariesRemainingPct <= 0.1 ? 'text-emerald-400' : 'text-amber-300',
         }
       : operationType === 'teeth_whitening'
         ? {
             title: 'Whitened',
             value: `${Math.round(whiteningProgressPct)}%`,
-            className: whiteningProgressPct >= 99 ? 'text-emerald-400' : 'text-sky-300',
           }
         : {
             title: 'Fill / Cure',
             value: `${Math.round(fillPct)}% / ${Math.round(curePct)}%`,
-            className: curePct >= 99 ? 'text-emerald-400' : 'text-cyan-300',
           };
 
   const bleedPct = Math.round(Math.max(bleedingOpacity, gumBleedingOpacity) * 100);
   const pusPct = Math.round(pusOpacity * 100);
-  const sidebarTopClass = embedded ? 'top-[72px]' : 'top-3.5';
-  const sidebarMaxHeightClass = embedded
-    ? 'max-h-[calc(100vh-88px)]'
-    : 'max-h-[calc(100vh-28px)]';
+  const sidebarTopClass = 'top-[62px]';
+  const sidebarMaxHeightClass = 'max-h-[calc(100vh-76px)]';
   const sidebarChromeClass =
-    'w-[264px] lg:w-[288px] xl:w-[306px] overflow-y-auto flex flex-col gap-2 [scrollbar-width:thin] [scrollbar-color:rgba(100,116,139,0.5)_transparent] [&::-webkit-scrollbar]:w-1 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-slate-700/70';
+    'w-[264px] lg:w-[288px] xl:w-[306px] overflow-y-auto flex flex-col gap-2 [scrollbar-width:thin] [scrollbar-color:#3a3a3f_transparent] [&::-webkit-scrollbar]:w-1 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-[#34343a]';
   const latestError = errorLogs[errorLogs.length - 1] ?? null;
+  const waitDisabled =
+    patientStatus === 'coma' ||
+    (anesthesiaOnsetRemainingSec <= 0 && anesthesiaDurationRemainingSec <= 0);
+
+  const handleBack = () => {
+    if (onBack) {
+      onBack();
+      return;
+    }
+    if (typeof window !== 'undefined') {
+      if (window.history.length > 1) {
+        window.history.back();
+      } else {
+        window.location.href = '/';
+      }
+    }
+  };
 
   return (
-    <div className="relative h-screen w-full overflow-hidden bg-slate-950 text-slate-100 select-none">
+    <div
+      className="relative h-screen w-full overflow-hidden bg-[#18181b] text-white select-none"
+      style={{
+        backgroundImage:
+          'radial-gradient(ellipse 68% 60% at 50% 44%, #525259 0%, #323237 36%, #1f1f23 68%, #0c0c0e 100%)',
+      }}
+    >
       <SimSoundController />
       <div className="relative z-0 h-full w-full">
         <DentalCanvas />
+      </div>
+
+      {/* TOP LEFT: Back Button */}
+      <button
+        type="button"
+        onClick={handleBack}
+        aria-label="Back from simulator"
+        className={`pointer-events-auto absolute left-3.5 top-3.5 z-20 inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold shadow-lg transition-colors ${getSimButtonClass(
+          false,
+        )}`}
+      >
+        <svg
+          width="14"
+          height="14"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2.2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="m15 18-6-6 6-6" />
+        </svg>
+        <span>Back</span>
+      </button>
+
+      {/* TOP RIGHT: Sound Toggle Button */}
+      <button
+        type="button"
+        onClick={() => {
+          const next = !isMuted;
+          simAudio.setMuted(next);
+          setIsMuted(next);
+        }}
+        className={`pointer-events-auto absolute right-3.5 top-3.5 z-20 inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold shadow-lg transition-colors ${getSimButtonClass(
+          isMuted,
+        )}`}
+        title={isMuted ? 'Unmute dental SFX' : 'Mute dental SFX'}
+        aria-label={isMuted ? 'Unmute dental SFX' : 'Mute dental SFX'}
+      >
+        <svg
+          width="14"
+          height="14"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+          {isMuted ? (
+            <>
+              <line x1="23" y1="9" x2="17" y2="15" />
+              <line x1="17" y1="9" x2="23" y2="15" />
+            </>
+          ) : (
+            <>
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+              <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+            </>
+          )}
+        </svg>
+        <span>{isMuted ? 'Muted' : 'Sound'}</span>
+      </button>
+
+      {/* TOP CENTER: Utility Actions Pill Navbar */}
+      <div className="pointer-events-auto absolute top-3.5 left-1/2 z-20 -translate-x-1/2 flex flex-wrap items-center justify-center gap-1.5 rounded-full border border-[#2a2a2e] bg-[#161618] px-2.5 py-1.5 shadow-[0_12px_36px_rgba(0,0,0,0.45)] max-w-[calc(100vw-14rem)]">
+        <button
+          type="button"
+          onClick={() => triggerBleeding(0.85)}
+          className={`rounded-full px-3 py-1 text-xs font-medium whitespace-nowrap transition-colors ${getSimButtonClass(
+            bleedPct > 5,
+          )}`}
+        >
+          Trigger Bleeding (85%)
+        </button>
+        <button
+          type="button"
+          onClick={() => triggerPusAbscess()}
+          className={`rounded-full px-3 py-1 text-xs font-medium whitespace-nowrap transition-colors ${getSimButtonClass(
+            hasPusAbscess,
+          )}`}
+        >
+          {hasPusAbscess ? 'Pus Abscess (On)' : 'Simulate Pus Abscess'}
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            advanceAnesthesiaTimer();
+            flashUtility('wait');
+          }}
+          disabled={waitDisabled}
+          className={`rounded-full px-3 py-1 text-xs font-medium whitespace-nowrap transition-colors ${getSimButtonClass(
+            pressedUtility === 'wait',
+            waitDisabled,
+          )}`}
+        >
+          {anesthesiaOnsetRemainingSec > 0
+            ? 'Wait +30s (Onset)'
+            : anesthesiaDurationRemainingSec > 0
+              ? 'Wait +15m (Decay)'
+              : 'Fast-Forward Wait'}
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            triggerFlinch();
+            flashUtility('flinch');
+          }}
+          className={`rounded-full px-3 py-1 text-xs font-medium whitespace-nowrap transition-colors ${getSimButtonClass(
+            isFlinching || pressedUtility === 'flinch',
+          )}`}
+        >
+          Trigger Flinch
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            resetTooth();
+            flashUtility('reset');
+          }}
+          className={`rounded-full px-3 py-1 text-xs font-medium whitespace-nowrap transition-colors ${getSimButtonClass(
+            pressedUtility === 'reset',
+          )}`}
+        >
+          Reset Tooth / Clear Errors
+        </button>
       </div>
 
       {/* LEFT SIDEBAR: Operations Switcher, Live Telemetry & Anesthesia Monitor */}
@@ -317,12 +523,12 @@ export function SimPreview({ embedded = false }: SimPreviewProps) {
         className={`pointer-events-auto absolute left-3.5 ${sidebarTopClass} ${sidebarMaxHeightClass} z-10 pr-0.5 ${sidebarChromeClass}`}
       >
         {/* Card 1: Procedure Switcher */}
-        <section className="rounded-2xl border border-slate-700/60 bg-slate-900/85 p-2.5 backdrop-blur-md shadow-xl flex flex-col gap-1.5">
+        <section className={`${SIM_CARD_CLASS} gap-1.5`}>
           <div className="flex items-center justify-between">
-            <span className="text-[10px] font-bold uppercase tracking-widest text-slate-400">
+            <span className="text-[10px] font-bold uppercase tracking-widest text-neutral-300">
               Select Operation
             </span>
-            <span className="rounded-full bg-sky-500/15 border border-sky-500/30 px-2 py-0.5 text-[10px] font-semibold text-sky-300">
+            <span className={SIM_BADGE_CLASS}>
               {currentOpMeta.code} Active
             </span>
           </div>
@@ -335,15 +541,13 @@ export function SimPreview({ embedded = false }: SimPreviewProps) {
                   key={op.id}
                   type="button"
                   onClick={() => setOperationType(op.id)}
-                  className={`w-full rounded-xl px-2.5 py-1.5 text-left transition-all flex items-center gap-2 border ${
-                    isSelected
-                      ? 'border-sky-400/60 bg-sky-500 text-slate-950 shadow-md shadow-sky-500/25'
-                      : 'border-slate-800/80 bg-slate-950/60 text-slate-300 hover:bg-slate-800/85 hover:text-white'
-                  }`}
+                  className={`w-full rounded-xl px-2.5 py-1.5 text-left transition-colors flex items-center gap-2 ${getSimButtonClass(
+                    isSelected,
+                  )}`}
                 >
                   <span
                     className={`shrink-0 rounded-lg px-1.5 py-0.5 text-[10px] font-extrabold uppercase ${
-                      isSelected ? 'bg-slate-950/20 text-slate-950' : 'bg-slate-800 text-sky-400'
+                      isSelected ? 'bg-black/15 text-black' : 'bg-[#2c2c32] text-white'
                     }`}
                   >
                     {op.code}
@@ -352,7 +556,7 @@ export function SimPreview({ embedded = false }: SimPreviewProps) {
                     <div className="text-xs font-semibold leading-tight truncate">{op.label}</div>
                     <div
                       className={`text-[10px] leading-tight truncate ${
-                        isSelected ? 'text-slate-900/80 font-medium' : 'text-slate-400'
+                        isSelected ? 'text-black/80 font-medium' : 'text-neutral-300'
                       }`}
                     >
                       {op.subtitle}
@@ -365,57 +569,55 @@ export function SimPreview({ embedded = false }: SimPreviewProps) {
         </section>
 
         {/* Card 2: Symmetric 2x3 Live Telemetry */}
-        <section className="rounded-2xl border border-slate-700/60 bg-slate-900/85 p-2.5 backdrop-blur-md shadow-xl flex flex-col gap-1.5">
+        <section className={`${SIM_CARD_CLASS} gap-1.5`}>
           <div className="flex items-center justify-between">
-            <span className="text-[10px] font-bold uppercase tracking-widest text-slate-400">
+            <span className="text-[10px] font-bold uppercase tracking-widest text-neutral-300">
               Live Telemetry
             </span>
-            <span className="text-[10px] font-semibold tabular-nums text-slate-400">
+            <span className="text-[10px] font-semibold tabular-nums text-white">
               {errorLogs.length} Alerts
             </span>
           </div>
 
           <div className="grid grid-cols-2 gap-1">
-            <div className="rounded-xl border border-slate-800 bg-slate-950/65 px-2 py-1 text-center">
-              <div className="text-[9px] uppercase tracking-wider text-slate-400">Layer</div>
-              <div className="text-[11px] font-semibold capitalize text-sky-300 truncate">
+            <div className={SIM_TILE_CLASS}>
+              <div className="text-[9px] uppercase tracking-wider text-neutral-300">Layer</div>
+              <div className="text-[11px] font-semibold capitalize text-white truncate">
                 {hoveredLayer}
               </div>
             </div>
-            <div className="rounded-xl border border-slate-800 bg-slate-950/65 px-2 py-1 text-center">
-              <div className="text-[9px] uppercase tracking-wider text-slate-400">Depth</div>
-              <div className="text-[11px] font-semibold tabular-nums">{currentDepthMm.toFixed(2)} mm</div>
+            <div className={SIM_TILE_CLASS}>
+              <div className="text-[9px] uppercase tracking-wider text-neutral-300">Depth</div>
+              <div className="text-[11px] font-semibold tabular-nums text-white">
+                {currentDepthMm.toFixed(2)} mm
+              </div>
             </div>
-            <div className="rounded-xl border border-slate-800 bg-slate-950/65 px-2 py-1 text-center">
-              <div className="text-[9px] uppercase tracking-wider text-slate-400">
+            <div className={SIM_TILE_CLASS}>
+              <div className="text-[9px] uppercase tracking-wider text-neutral-300">
                 {dynamicMetric.title}
               </div>
-              <div className={`text-[11px] font-semibold tabular-nums ${dynamicMetric.className}`}>
+              <div className="text-[11px] font-semibold tabular-nums text-white">
                 {dynamicMetric.value}
               </div>
             </div>
-            <div className="rounded-xl border border-slate-800 bg-slate-950/65 px-2 py-1 text-center">
-              <div className="text-[9px] uppercase tracking-wider text-slate-400">Bleed / Pus</div>
-              <div className="text-[11px] font-semibold tabular-nums">
-                <span className={bleedPct > 5 ? 'text-rose-400' : 'text-slate-200'}>{bleedPct}%</span>
-                <span className="text-slate-500 mx-1">·</span>
-                <span className={pusPct > 5 ? 'text-yellow-300' : 'text-slate-200'}>{pusPct}%</span>
+            <div className={SIM_TILE_CLASS}>
+              <div className="text-[9px] uppercase tracking-wider text-neutral-300">Bleed / Pus</div>
+              <div className="text-[11px] font-semibold tabular-nums text-white">
+                <span>{bleedPct}%</span>
+                <span className="text-neutral-400 mx-1">·</span>
+                <span>{pusPct}%</span>
               </div>
             </div>
-            <div className="rounded-xl border border-slate-800 bg-slate-950/65 px-2 py-1 text-center">
-              <div className="text-[9px] uppercase tracking-wider text-slate-400">Patient</div>
+            <div className={SIM_TILE_CLASS}>
+              <div className="text-[9px] uppercase tracking-wider text-neutral-300">Patient</div>
               <div className={`text-[11px] font-semibold truncate ${statusBadge.className}`}>
                 {statusBadge.label}
                 {isFlinching ? '!' : ''}
               </div>
             </div>
-            <div className="rounded-xl border border-slate-800 bg-slate-950/65 px-2 py-1 text-center">
-              <div className="text-[9px] uppercase tracking-wider text-slate-400">Errors</div>
-              <div
-                className={`text-[11px] font-semibold tabular-nums ${
-                  errorMarkers.length > 0 || errorLogs.length > 0 ? 'text-red-400' : 'text-emerald-400'
-                }`}
-              >
+            <div className={SIM_TILE_CLASS}>
+              <div className="text-[9px] uppercase tracking-wider text-neutral-300">Errors</div>
+              <div className="text-[11px] font-semibold tabular-nums text-white">
                 {errorMarkers.length}
               </div>
             </div>
@@ -423,75 +625,55 @@ export function SimPreview({ embedded = false }: SimPreviewProps) {
         </section>
 
         {/* Card 3: Anesthesia & Safety Threshold Monitor */}
-        <section
-          className={`rounded-2xl border p-2.5 backdrop-blur-md shadow-xl flex flex-col gap-1.5 ${
-            patientStatus === 'coma' || (isFlinching && anesthesiaOnsetRemainingSec > 0)
-              ? 'border-red-500/70 bg-red-950/85 text-red-100'
-              : anesthesiaOnsetRemainingSec > 0
-                ? 'border-sky-500/60 bg-slate-900/85 text-slate-100'
-                : patientStatus === 'waking_up' || patientStatus === 'underdosed' || isWearingOff
-                  ? 'border-amber-500/60 bg-amber-950/80 text-amber-100'
-                  : 'border-slate-700/60 bg-slate-900/85 text-slate-200'
-          }`}
-        >
+        <section className={`${SIM_CARD_CLASS} gap-1.5 text-white`}>
           <div className="flex items-center justify-between">
-            <span className="text-[10px] font-bold uppercase tracking-widest text-slate-400">
+            <span className="text-[10px] font-bold uppercase tracking-widest text-neutral-300">
               Anesthesia Threshold
             </span>
-            <span className="text-[10px] font-semibold text-emerald-300">
+            <span className="text-[10px] font-semibold text-white">
               Safe {MIN_SAFE_DOSE_ML.toFixed(1)}–{MAX_SAFE_DOSE_ML.toFixed(1)} mL
             </span>
           </div>
 
           <div className="grid grid-cols-2 gap-1 text-center text-[11px]">
-            <div className="rounded-xl border border-slate-800/90 bg-slate-950/60 px-2 py-1">
-              <div className="text-[9px] uppercase tracking-wider text-slate-400">Bottle</div>
-              <div className="font-semibold tabular-nums text-sky-300">
+            <div className={SIM_ANESTHESIA_TILE_CLASS}>
+              <div className="text-[9px] uppercase tracking-wider text-neutral-300">Bottle</div>
+              <div className="font-semibold tabular-nums text-white">
                 {bottleRemainingMl.toFixed(2)} mL
               </div>
             </div>
-            <div className="rounded-xl border border-slate-800/90 bg-slate-950/60 px-2 py-1">
-              <div className="text-[9px] uppercase tracking-wider text-slate-400">Syringe</div>
-              <div className="font-semibold tabular-nums text-cyan-300">
+            <div className={SIM_ANESTHESIA_TILE_CLASS}>
+              <div className="text-[9px] uppercase tracking-wider text-neutral-300">Syringe</div>
+              <div className="font-semibold tabular-nums text-white">
                 {syringeDoseMl.toFixed(2)} / {MAX_SYRINGE_ML.toFixed(1)} mL
               </div>
             </div>
-            <div className="rounded-xl border border-slate-800/90 bg-slate-950/60 px-2 py-1">
-              <div className="text-[9px] uppercase tracking-wider text-slate-400">Injected</div>
-              <div
-                className={`font-semibold tabular-nums ${
-                  patientStatus === 'coma'
-                    ? 'text-red-400'
-                    : patientStatus === 'anesthetized' && anesthesiaOnsetRemainingSec === 0
-                      ? 'text-emerald-400'
-                      : patientStatus === 'underdosed' || patientStatus === 'waking_up'
-                        ? 'text-amber-300'
-                        : 'text-sky-300'
-                }`}
-              >
+            <div className={SIM_ANESTHESIA_TILE_CLASS}>
+              <div className="text-[9px] uppercase tracking-wider text-neutral-300">Injected</div>
+              <div className="font-semibold tabular-nums text-white">
                 {administeredDoseMl.toFixed(2)} mL
               </div>
             </div>
-            <div className="rounded-xl border border-slate-800/90 bg-slate-950/60 px-2 py-1">
-              <div className="text-[9px] uppercase tracking-wider text-slate-400">
+            <div className={SIM_ANESTHESIA_TILE_CLASS}>
+              <div className="text-[9px] uppercase tracking-wider text-neutral-300">
                 {anesthesiaOnsetRemainingSec > 0 ? 'Onset' : 'Numb Left'}
               </div>
               {patientStatus === 'coma' ? (
-                <div className="font-semibold text-red-400">COMA</div>
+                <div className="font-semibold text-white">COMA</div>
               ) : anesthesiaOnsetRemainingSec > 0 ? (
-                <div className="font-semibold tabular-nums text-amber-300">
+                <div className="font-semibold tabular-nums text-white">
                   {formatCountdown(anesthesiaOnsetRemainingSec)}
                 </div>
               ) : anesthesiaDurationRemainingSec > 0 ? (
                 <div
-                  className={`font-semibold tabular-nums ${
-                    isWearingOff ? 'text-amber-300 animate-pulse' : 'text-emerald-400'
+                  className={`font-semibold tabular-nums text-white ${
+                    isWearingOff ? 'animate-pulse' : ''
                   }`}
                 >
                   {formatCountdown(anesthesiaDurationRemainingSec)}
                 </div>
               ) : (
-                <div className="font-semibold tabular-nums text-slate-400">
+                <div className="font-semibold tabular-nums text-neutral-300">
                   {formatCountdown(ANESTHESIA_ONSET_SEC)} wait
                 </div>
               )}
@@ -500,48 +682,48 @@ export function SimPreview({ embedded = false }: SimPreviewProps) {
 
           {/* 3-Zone Clinical Threshold Gauge (0.0 -> 3.0 mL) */}
           <div className="space-y-1">
-            <div className="relative h-2 w-full overflow-hidden rounded-full bg-slate-800/90 flex">
+            <div className="relative h-2 w-full overflow-hidden rounded-full bg-[#26262a] flex">
               <div
-                className="h-full bg-amber-500/40 border-r border-slate-950/70"
+                className="h-full bg-[#52525b] border-r border-[#161618]"
                 style={{ width: `${(MIN_SAFE_DOSE_ML / MAX_SYRINGE_ML) * 100}%` }}
                 title="Under-dose (< 1.2 mL): Wake-up risk"
               />
               <div
-                className="h-full bg-emerald-500/50 border-r border-slate-950/70"
+                className="h-full bg-[#3b82f6] border-r border-[#161618]"
                 style={{ width: `${((MAX_SAFE_DOSE_ML - MIN_SAFE_DOSE_ML) / MAX_SYRINGE_ML) * 100}%` }}
                 title="Safe anesthesia window (1.2–2.2 mL)"
               />
               <div
-                className="h-full bg-red-500/50 flex-1"
+                className="h-full bg-[#3f3f46] flex-1"
                 title="Overdose (> 2.2 mL): Coma risk"
               />
               <div
-                className="absolute top-0 bottom-0 w-1 -translate-x-1/2 bg-white shadow-[0_0_8px_rgba(255,255,255,0.9)] transition-all duration-75"
+                className="absolute top-0 bottom-0 w-1 -translate-x-1/2 bg-white transition-all duration-75"
                 style={{
                   left: `${Math.min(100, Math.max(0, (administeredDoseMl / MAX_SYRINGE_ML) * 100))}%`,
                 }}
               />
             </div>
-            <div className="grid grid-cols-3 text-[9px] text-slate-400 text-center">
+            <div className="grid grid-cols-3 text-[9px] text-neutral-300 text-center">
               <span>&lt;{MIN_SAFE_DOSE_ML.toFixed(1)} Under</span>
-              <span className="text-emerald-300/90 font-medium">
+              <span className="text-white font-medium">
                 {MIN_SAFE_DOSE_ML.toFixed(1)}–{MAX_SAFE_DOSE_ML.toFixed(1)} Safe
               </span>
-              <span className="text-rose-300/90">&gt;{MAX_SAFE_DOSE_ML.toFixed(1)} Coma</span>
+              <span>&gt;{MAX_SAFE_DOSE_ML.toFixed(1)} Coma</span>
             </div>
           </div>
 
           {anesthesiaOnsetRemainingSec > 0 ? (
             <div className="space-y-1">
-              <div className="flex justify-between text-[10px] text-sky-200">
-                <span className="uppercase tracking-wider text-sky-400">Lidocaine Onset</span>
-                <span className="tabular-nums font-semibold text-amber-300">
+              <div className="flex justify-between text-[10px] text-white">
+                <span className="uppercase tracking-wider text-neutral-300">Lidocaine Onset</span>
+                <span className="tabular-nums font-semibold">
                   {formatCountdown(anesthesiaOnsetRemainingSec)} left
                 </span>
               </div>
-              <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+              <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-[#26262a]">
                 <div
-                  className="h-full bg-gradient-to-r from-sky-400 to-emerald-400 transition-all duration-300"
+                  className="h-full bg-[#3b82f6] transition-all duration-300"
                   style={{ width: `${onsetProgressPct}%` }}
                 />
               </div>
@@ -550,23 +732,15 @@ export function SimPreview({ embedded = false }: SimPreviewProps) {
             anesthesiaDurationRemainingSec > 0 &&
             patientStatus !== 'coma' && (
               <div className="space-y-1">
-                <div className="flex justify-between text-[10px] text-emerald-200">
-                  <span className="uppercase tracking-wider text-emerald-400">Numbing Left</span>
-                  <span
-                    className={`tabular-nums font-semibold ${
-                      isWearingOff ? 'text-amber-300' : 'text-emerald-300'
-                    }`}
-                  >
+                <div className="flex justify-between text-[10px] text-white">
+                  <span className="uppercase tracking-wider text-neutral-300">Numbing Left</span>
+                  <span className="tabular-nums font-semibold">
                     {formatCountdown(anesthesiaDurationRemainingSec)}
                   </span>
                 </div>
-                <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-[#26262a]">
                   <div
-                    className={`h-full transition-all duration-300 ${
-                      isWearingOff
-                        ? 'bg-gradient-to-r from-amber-500 to-rose-400'
-                        : 'bg-gradient-to-r from-emerald-500 to-cyan-400'
-                    }`}
+                    className="h-full bg-[#3b82f6] transition-all duration-300"
                     style={{ width: `${durationRemainingPct}%` }}
                   />
                 </div>
@@ -574,39 +748,33 @@ export function SimPreview({ embedded = false }: SimPreviewProps) {
             )
           )}
 
-          <div className="rounded-xl border border-slate-800/80 bg-slate-950/60 px-2.5 py-1.5 text-center text-[11px] leading-snug font-medium opacity-95">
+          <div className="rounded-xl border border-[#2e2e33] bg-[#202024] px-2.5 py-1.5 text-center text-[11px] leading-snug font-medium text-white">
             {anesthesiaNotice ??
               'Click Anesthesia Bottle, draw with Syringe, then inject front pink gum.'}
           </div>
         </section>
       </aside>
 
-      {/* RIGHT SIDEBAR: Clean Clinical Protocol Checklist & Readiness Summary */}
+      {/* RIGHT SIDEBAR: Clinical Protocol Checklist (Top) & Evaluation Status (Bottom-Right Corner) */}
       <aside
-        className={`pointer-events-auto absolute right-3.5 ${sidebarTopClass} ${sidebarMaxHeightClass} z-10 pl-0.5 ${sidebarChromeClass}`}
+        className={`pointer-events-none absolute right-3.5 ${sidebarTopClass} bottom-3.5 z-10 pl-0.5 justify-between ${sidebarChromeClass}`}
       >
-        <section className="rounded-2xl border border-slate-700/60 bg-slate-900/85 p-2.5 backdrop-blur-md shadow-xl flex flex-col gap-2">
+        <section className={`pointer-events-auto shrink-0 ${SIM_CARD_CLASS} gap-2`}>
           <div className="flex items-start justify-between gap-2">
             <div>
-              <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400">
+              <div className="text-[10px] font-bold uppercase tracking-widest text-neutral-300">
                 Clinical Checklist
               </div>
               <div className="text-xs font-bold text-white mt-0.5">{currentOpMeta.label}</div>
             </div>
-            <span
-              className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold tabular-nums ${
-                completedStepsCount === 4
-                  ? 'border-emerald-500/50 bg-emerald-500/20 text-emerald-300'
-                  : 'border-sky-500/40 bg-sky-500/15 text-sky-300'
-              }`}
-            >
+            <span className={`${SIM_BADGE_CLASS} font-bold tabular-nums`}>
               {completedStepsCount} / 4
             </span>
           </div>
 
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#26262a]">
             <div
-              className="h-full bg-gradient-to-r from-sky-400 to-emerald-400 transition-all duration-300"
+              className="h-full bg-[#3b82f6] transition-all duration-300"
               style={{ width: `${(completedStepsCount / 4) * 100}%` }}
             />
           </div>
@@ -617,43 +785,29 @@ export function SimPreview({ embedded = false }: SimPreviewProps) {
               return (
                 <div
                   key={step.title}
-                  className={`rounded-xl border p-2 transition-all flex items-start gap-2 ${
-                    step.done
-                      ? 'border-emerald-500/40 bg-emerald-950/35'
-                      : isCurrent
-                        ? 'border-sky-400/60 bg-sky-950/40 shadow-sm shadow-sky-500/15'
-                        : 'border-slate-800/90 bg-slate-950/60 opacity-85'
+                  className={`rounded-xl border p-2 transition-colors flex items-start gap-2 bg-[#202024] ${
+                    isCurrent ? 'border-[#3b82f6]' : 'border-[#2e2e33]'
                   }`}
                 >
                   <div
                     className={`mt-0.5 h-5 w-5 shrink-0 rounded-full flex items-center justify-center text-[10px] font-bold border ${
                       step.done
-                        ? 'border-emerald-400/70 bg-emerald-500/25 text-emerald-300'
-                        : isCurrent
-                          ? 'border-sky-400/80 bg-sky-500/20 text-sky-300'
-                          : 'border-slate-700 bg-slate-800/80 text-slate-400'
+                        ? 'border-[#3b82f6] bg-[#3b82f6] text-black'
+                        : 'border-[#3a3a40] bg-[#2a2a30] text-white'
                     }`}
                   >
                     {step.done ? '✓' : idx + 1}
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-1.5">
-                      <span
-                        className={`text-[11px] font-semibold leading-tight ${
-                          step.done
-                            ? 'text-emerald-300'
-                            : isCurrent
-                              ? 'text-white'
-                              : 'text-slate-300'
-                        }`}
-                      >
+                      <span className="text-[11px] font-semibold leading-tight text-white">
                         {step.title}
                       </span>
-                      <span className="shrink-0 rounded bg-slate-800/90 px-1.5 py-0.5 text-[9px] font-medium text-sky-300">
+                      <span className="shrink-0 rounded border border-[#34343a] bg-[#2a2a30] px-1.5 py-0.5 text-[9px] font-medium text-white">
                         {step.tool}
                       </span>
                     </div>
-                    <p className="mt-0.5 text-[10px] leading-snug text-slate-400">{step.detail}</p>
+                    <p className="mt-0.5 text-[10px] leading-snug text-neutral-300">{step.detail}</p>
                   </div>
                 </div>
               );
@@ -661,28 +815,18 @@ export function SimPreview({ embedded = false }: SimPreviewProps) {
           </div>
         </section>
 
-        {/* Safety Status & Evaluation Card (Symmetric Footer Anchor on Right) */}
-        <section className="rounded-2xl border border-slate-700/60 bg-slate-900/85 p-2.5 backdrop-blur-md shadow-xl flex flex-col gap-1.5">
+        {/* Safety Status & Evaluation Card (Bottom-Right Corner Anchor) */}
+        <section className={`pointer-events-auto shrink-0 ${SIM_CARD_CLASS} gap-1.5`}>
           <div className="flex items-center justify-between">
-            <span className="text-[10px] font-bold uppercase tracking-widest text-slate-400">
+            <span className="text-[10px] font-bold uppercase tracking-widest text-neutral-300">
               Evaluation Status
             </span>
-            <span
-              className={`text-[10px] font-semibold ${
-                errorLogs.length === 0 ? 'text-emerald-400' : 'text-rose-400'
-              }`}
-            >
+            <span className="text-[10px] font-semibold text-white">
               {errorLogs.length === 0 ? 'Clean Record' : `${errorLogs.length} Penalty Log(s)`}
             </span>
           </div>
 
-          <div
-            className={`rounded-xl border px-2.5 py-2 text-[11px] leading-snug ${
-              latestError
-                ? 'border-rose-500/40 bg-rose-950/45 text-rose-200'
-                : 'border-emerald-500/35 bg-emerald-950/35 text-emerald-200'
-            }`}
-          >
+          <div className="rounded-xl border border-[#2e2e33] bg-[#202024] px-2.5 py-2 text-[11px] leading-snug text-white">
             {latestError
               ? `${latestError.code}: ${latestError.message}`
               : 'No anesthesia, nerve, or soft-tissue errors recorded yet.'}
@@ -691,137 +835,17 @@ export function SimPreview({ embedded = false }: SimPreviewProps) {
           <button
             type="button"
             onClick={() => completeOperation()}
-            className="w-full rounded-xl bg-emerald-500/95 px-3 py-2 text-xs font-bold text-slate-950 shadow-md shadow-emerald-500/25 transition-all hover:bg-emerald-400"
+            className={`w-full rounded-xl px-3 py-2 text-xs font-bold transition-colors ${getSimButtonClass(
+              operationCompleted,
+            )}`}
           >
             {operationCompleted ? 'View Clinical Scorecard' : 'Finish & Evaluate Score'}
           </button>
         </section>
       </aside>
 
-      {/* BOTTOM CENTER: Compact Instrument Dock & Utilities (Unobstructed Crown Above) */}
-      <div className="pointer-events-none absolute bottom-3.5 left-1/2 z-20 -translate-x-1/2 flex flex-col items-center gap-1.5 max-w-[96vw]">
-        <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 rounded-2xl border border-slate-700/60 bg-slate-900/85 p-1.5 backdrop-blur-md shadow-xl">
-          <button
-            type="button"
-            onClick={() => toggleAnesthesiaBottle()}
-            className={`rounded-xl px-3 py-1.5 text-xs sm:text-sm font-medium transition-all ${
-              hasAnesthesiaBottle
-                ? 'bg-cyan-400 text-slate-950 shadow-md shadow-cyan-400/30'
-                : 'bg-slate-800/90 text-cyan-300 hover:bg-slate-700'
-            }`}
-          >
-            {hasAnesthesiaBottle ? 'Anesthesia Bottle (On)' : 'Anesthesia Bottle'}
-          </button>
-
-          <div className="h-5 w-px bg-slate-700/70" />
-
-          {activeTools.map((tool) => {
-            const isActive = activeTool === tool.id;
-            return (
-              <button
-                key={tool.id}
-                type="button"
-                onClick={() => toggleTool(tool.id)}
-                className={`rounded-xl px-3 py-1.5 text-xs sm:text-sm font-medium transition-all ${
-                  isActive
-                    ? 'bg-sky-500 text-slate-950 shadow-md shadow-sky-500/30'
-                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                }`}
-              >
-                {tool.label}
-              </button>
-            );
-          })}
-
-          <div className="h-5 w-px bg-slate-700/70" />
-
-          <button
-            type="button"
-            onClick={() => {
-              const next = !isMuted;
-              simAudio.setMuted(next);
-              setIsMuted(next);
-            }}
-            className={`rounded-xl px-3 py-1.5 text-xs sm:text-sm font-medium transition-all flex items-center gap-1.5 ${
-              isMuted
-                ? 'bg-slate-800/90 text-slate-400 hover:bg-slate-700'
-                : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/30'
-            }`}
-            title={isMuted ? 'Unmute dental SFX' : 'Mute dental SFX'}
-          >
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-              {isMuted ? (
-                <>
-                  <line x1="23" y1="9" x2="17" y2="15" />
-                  <line x1="17" y1="9" x2="23" y2="15" />
-                </>
-              ) : (
-                <>
-                  <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-                  <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
-                </>
-              )}
-            </svg>
-            <span>{isMuted ? 'Muted' : 'Sound'}</span>
-          </button>
-        </div>
-
-        <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 rounded-xl border border-slate-700/60 bg-slate-900/80 px-2.5 py-1.5 backdrop-blur-md shadow-lg">
-          <button
-            type="button"
-            onClick={() => triggerBleeding(0.85)}
-            className="rounded-lg bg-rose-950/80 px-2.5 py-1 text-xs font-medium text-rose-300 transition hover:bg-rose-900/80"
-          >
-            Trigger Bleeding (85%)
-          </button>
-          <button
-            type="button"
-            onClick={() => triggerPusAbscess()}
-            className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
-              hasPusAbscess
-                ? 'bg-yellow-400 text-slate-950 shadow-sm shadow-yellow-400/30'
-                : 'bg-yellow-950/80 text-yellow-300 hover:bg-yellow-900/80'
-            }`}
-          >
-            {hasPusAbscess ? 'Pus Abscess (On)' : 'Simulate Pus Abscess'}
-          </button>
-          <button
-            type="button"
-            onClick={() => advanceAnesthesiaTimer()}
-            disabled={
-              patientStatus === 'coma' ||
-              (anesthesiaOnsetRemainingSec <= 0 && anesthesiaDurationRemainingSec <= 0)
-            }
-            className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
-              patientStatus !== 'coma' &&
-              (anesthesiaOnsetRemainingSec > 0 || anesthesiaDurationRemainingSec > 0)
-                ? 'bg-sky-950/90 text-sky-300 hover:bg-sky-900/90'
-                : 'bg-slate-800/60 text-slate-500 cursor-not-allowed'
-            }`}
-          >
-            {anesthesiaOnsetRemainingSec > 0
-              ? 'Wait +30s (Onset)'
-              : anesthesiaDurationRemainingSec > 0
-                ? 'Wait +15m (Decay)'
-                : 'Fast-Forward Wait'}
-          </button>
-          <button
-            type="button"
-            onClick={() => triggerFlinch()}
-            className="rounded-lg bg-amber-950/80 px-2.5 py-1 text-xs font-medium text-amber-300 transition hover:bg-amber-900/80"
-          >
-            Trigger Flinch
-          </button>
-          <button
-            type="button"
-            onClick={() => resetTooth()}
-            className="rounded-lg bg-emerald-950/80 px-2.5 py-1 text-xs font-medium text-emerald-300 transition hover:bg-emerald-900/80"
-          >
-            Reset Tooth / Clear Errors
-          </button>
-        </div>
-      </div>
+      {/* BOTTOM CENTER: Curved Surgical Instrument Arc */}
+      <InstrumentArcDock items={arcInstruments} />
 
       <OperationResultModal />
     </div>

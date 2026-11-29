@@ -46,12 +46,20 @@ export function DentalCanvas() {
   const normalRef = useRef(new THREE.Vector3(0, 1, 0));
 
   return (
-    <div className="relative z-0 h-full w-full touch-none select-none bg-gradient-to-b from-slate-950 via-slate-900 to-slate-950">
-      <Canvas shadows camera={{ position: [0.24, 1.66, 2.95], fov: 40 }}>
-        <color attach="background" args={['#0b1120']} />
-
+    <div
+      className="relative z-0 h-full w-full touch-none select-none bg-[#18181b]"
+      style={{
+        backgroundImage:
+          'radial-gradient(ellipse 68% 60% at 50% 44%, #525259 0%, #323237 36%, #1f1f23 68%, #0c0c0e 100%)',
+      }}
+    >
+      <Canvas
+        shadows
+        gl={{ alpha: true, antialias: true }}
+        camera={{ position: [0.24, 1.66, 2.95], fov: 40 }}
+      >
         {/* Crisp clinical studio lighting */}
-        <hemisphereLight args={['#fff7ed', '#0f172a', 1.1]} />
+        <hemisphereLight args={['#ffffff', '#18181b', 1.15]} />
         <ambientLight intensity={0.4} />
         <directionalLight
           position={[3.2, 5.2, 3.6]}

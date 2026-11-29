@@ -1,24 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
+import {
+  getSavedVideos,
+  toggleSavedVideo,
+  type SavedLectureVideo,
+} from '../utils/studentProfileStorage';
 
 interface SubjectOption {
   id: string;
   label: string;
 }
 
-interface LectureVideo {
-  video_id: string;
-  title: string;
-  description: string;
-  channel: string;
-  published_at: string;
-  thumbnail_url: string;
-  subject_label: string;
-  embed_url: string;
-  watch_url: string;
-  duration: string;
-  duration_seconds: number;
-  views: string;
-}
+type LectureVideo = SavedLectureVideo;
 
 interface LecturesApiResponse {
   subject_id: string;
@@ -63,6 +55,14 @@ export function FreeCoursesView() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [blockedReason, setBlockedReason] = useState<string | null>(null);
   const [activeVideo, setActiveVideo] = useState<LectureVideo | null>(null);
+  const [savedIds, setSavedIds] = useState<Set<string>>(
+    () => new Set(getSavedVideos().map((v) => v.video_id)),
+  );
+
+  const handleToggleSave = (video: LectureVideo) => {
+    const { videos } = toggleSavedVideo(video);
+    setSavedIds(new Set(videos.map((v) => v.video_id)));
+  };
 
   const loadLectures = useCallback(async (subjectId: string, queryText: string) => {
     setLoading(true);
@@ -271,51 +271,90 @@ export function FreeCoursesView() {
         {/* Lecture Cards Grid */}
         {!loading && !blockedReason && !errorMsg && lectures.length > 0 && (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-            {lectures.map((video) => (
-              <button
-                key={video.video_id}
-                type="button"
-                onClick={() => setActiveVideo(video)}
-                className="group rounded-2xl bg-white border border-neutral-200/90 overflow-hidden shadow-sm hover:shadow-md hover:border-blue-300 text-left flex flex-col transition-all"
-              >
-                <div className="relative aspect-video w-full bg-neutral-900 overflow-hidden">
-                  <img
-                    src={video.thumbnail_url}
-                    alt={video.title}
-                    loading="lazy"
-                    className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
-                  />
-                  <div className="absolute inset-0 bg-black/15 group-hover:bg-black/5 transition-colors flex items-center justify-center">
-                    <span className="w-11 h-11 rounded-full bg-white/95 text-blue-700 flex items-center justify-center shadow-md group-hover:scale-105 transition-transform">
-                      <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" className="ml-0.5">
-                        <path d="M8 5.5v13l11-6.5z" />
+            {lectures.map((video) => {
+              const isSaved = savedIds.has(video.video_id);
+              return (
+                <div
+                  key={video.video_id}
+                  onClick={() => setActiveVideo(video)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setActiveVideo(video);
+                    }
+                  }}
+                  role="button"
+                  tabIndex={0}
+                  className="group cursor-pointer rounded-2xl bg-white border border-neutral-200/90 overflow-hidden shadow-sm hover:shadow-md hover:border-blue-300 text-left flex flex-col transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                >
+                  <div className="relative aspect-video w-full bg-neutral-900 overflow-hidden">
+                    <img
+                      src={video.thumbnail_url}
+                      alt={video.title}
+                      loading="lazy"
+                      className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                    />
+                    <div className="absolute inset-0 bg-black/15 group-hover:bg-black/5 transition-colors flex items-center justify-center">
+                      <span className="w-11 h-11 rounded-full bg-white/95 text-blue-700 flex items-center justify-center shadow-md group-hover:scale-105 transition-transform">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" className="ml-0.5">
+                          <path d="M8 5.5v13l11-6.5z" />
+                        </svg>
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleToggleSave(video);
+                      }}
+                      aria-pressed={isSaved}
+                      aria-label={isSaved ? 'Remove video from saved' : 'Save video to profile'}
+                      className={`absolute top-2.5 right-2.5 z-10 inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold shadow-sm transition-colors ${
+                        isSaved
+                          ? 'bg-blue-600 text-white hover:bg-blue-700'
+                          : 'bg-white/95 text-neutral-800 hover:bg-blue-50 hover:text-blue-700'
+                      }`}
+                    >
+                      <svg
+                        width="12"
+                        height="12"
+                        viewBox="0 0 24 24"
+                        fill={isSaved ? 'currentColor' : 'none'}
+                        stroke="currentColor"
+                        strokeWidth="2.2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
                       </svg>
-                    </span>
-                  </div>
-                  {video.duration && (
-                    <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded bg-black/80 text-white text-[11px] font-semibold tabular-nums">
-                      {video.duration}
-                    </span>
-                  )}
-                </div>
-
-                <div className="p-4 flex-1 flex flex-col justify-between gap-3">
-                  <div>
-                    <span className="inline-block px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 text-[10px] font-bold uppercase tracking-wider mb-1.5">
-                      {video.subject_label}
-                    </span>
-                    <h2 className="text-sm font-bold text-neutral-900 leading-snug line-clamp-2 group-hover:text-blue-700 transition-colors">
-                      {video.title}
-                    </h2>
+                      <span>{isSaved ? 'Saved' : 'Save'}</span>
+                    </button>
+                    {video.duration && (
+                      <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded bg-black/80 text-white text-[11px] font-semibold tabular-nums">
+                        {video.duration}
+                      </span>
+                    )}
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-neutral-100 text-xs text-neutral-500">
-                    <span className="font-medium text-neutral-700 truncate">{video.channel}</span>
-                    {video.views && <span className="shrink-0 tabular-nums">{video.views}</span>}
+                  <div className="p-4 flex-1 flex flex-col justify-between gap-3">
+                    <div>
+                      <span className="inline-block px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 text-[10px] font-bold uppercase tracking-wider mb-1.5">
+                        {video.subject_label}
+                      </span>
+                      <h2 className="text-sm font-bold text-neutral-900 leading-snug line-clamp-2 group-hover:text-blue-700 transition-colors">
+                        {video.title}
+                      </h2>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-neutral-100 text-xs text-neutral-500">
+                      <span className="font-medium text-neutral-700 truncate">{video.channel}</span>
+                      {video.views && <span className="shrink-0 tabular-nums">{video.views}</span>}
+                    </div>
                   </div>
                 </div>
-              </button>
-            ))}
+              );
+            })}
           </div>
         )}
 
@@ -370,7 +409,22 @@ export function FreeCoursesView() {
                   </p>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleToggleSave(activeVideo)}
+                    aria-pressed={savedIds.has(activeVideo.video_id)}
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-semibold transition-colors ${
+                      savedIds.has(activeVideo.video_id)
+                        ? 'border-blue-300 bg-blue-50 text-blue-700 hover:bg-blue-100'
+                        : 'border-neutral-300 bg-white text-neutral-800 hover:bg-neutral-50'
+                    }`}
+                  >
+                    <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill={savedIds.has(activeVideo.video_id) ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+                    </svg>
+                    {savedIds.has(activeVideo.video_id) ? 'Saved ✓' : 'Save Video'}
+                  </button>
                   <a
                     href={activeVideo.watch_url}
                     target="_blank"
